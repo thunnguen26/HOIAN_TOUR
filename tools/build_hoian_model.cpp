@@ -661,36 +661,261 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
     };
 
     // -------------------------------------------------------------------------
-    // H01_Masonry: Stone piers, cutwaters, abutments & perforated wall
+    // H01_Masonry: solid stone base with five arched openings (giai doan 2).
+    // Thuat toan: (1) dung mot loi dac kin (tru + tuong lung + mat vong) bang
+    // cac tru va dai tu giac bam theo duong cung; (2) op tung vien da day 7 cm
+    // noi ra 3.5 cm khoi loi, cach nhau 1.8 cm nen mach voa doc thanh khe lom
+    // ma khong can phep tru khoi (boolean); (3) vong voa (voussoir) chia cung
+    // thanh cac vien hinh thang xoay theo phap tuyen nen mach toa tia.
     // -------------------------------------------------------------------------
     Mesh& piers = scene["H01_Masonry"];
-    float pier_xs[6] = {-5.7f, -3.22f, -1.52f, 1.52f, 3.22f, 5.7f};
-    for (float px : pier_xs) {
-        for (int j = 0; j < 8; ++j) {
-            float h = 0.25f;
-            float width = 0.49f + std::max(0, j - 4) * 0.095f;
-            Color stone_c = C_STONE_DRY;
-            for (int k = 0; k < 5; ++k) {
-                piers.box({px, -0.6f + j * h, -1.68f + k * 0.84f},
-                          {width, h - 0.008f, 0.835f}, varied(stone_c, 0.09f));
-            }
-            for (float sign : {-1.0f, 1.0f}) {
-                float z = sign * 2.08f;
-                float nose = z + sign * 0.20f;
-                for (float flank : {-1.0f, 1.0f}) {
-                    float edge = px + flank * width * 0.5f;
-                    piers.face({{edge, -0.72f + j * h, z}, {px, -0.72f + j * h, nose},
-                                {px, -0.47f + j * h, nose}, {edge, -0.47f + j * h, z}}, varied(stone_c, 0.06f));
-                }
-                piers.face({{px - width * 0.5f, -0.47f + j * h, z}, {px, -0.47f + j * h, nose},
-                            {px + width * 0.5f, -0.47f + j * h, z}}, stone_c);
+
+    const float kWaterY = -0.23f;       // mat nuoc ENV_Water, khong doi
+    const float kDeckLift = 1.30f;      // mot hang so duy nhat nang ca ket cau tren san
+    const float kStoneBottom = -0.98f;  // 0.75 m duoi mat nuoc: chan khong lo lung
+    const float kStoneFace = 1.70f;     // nua be day mat da
+    const float kShellOut = 0.040f;     // da noi ra khoi loi (tranh nhap nhay)
+    const float kShellThk = 0.08f;
+    const float kMortar = 0.024f;       // mach voa 2.4 cm (>= 1.5 cm theo yeu cau)
+    const Color C_MORTAR(56, 52, 46);
+    const Color C_TERRACOTTA(152, 74, 47);
+    const Color C_STONE_BASE(150, 136, 108);
+
+    auto deckFloor = [&](float x) { return floor_y(x) + kDeckLift; };
+    auto stoneTopAt = [&](float x) { return deckFloor(x) - 0.16f; };
+
+    struct ArchBay { float x0, x1, rise; };
+    // 5 cua vong nam trong long lach (be rong lach +-6.08 m); hai dau la mo da
+    // lien khoi an vao bo.
+    const ArchBay archBays[5] = {
+        {-6.00f, -5.20f, 0.22f},
+        {-4.15f, -2.85f, 0.34f},
+        {-1.80f,  1.30f, 0.78f},
+        { 2.35f,  4.20f, 0.46f},
+        { 5.20f,  5.95f, 0.20f},
+    };
+    const float archSpring = 1.22f;
+
+    // Cung tron 3 diem: ban kinh R = (w^2/4 + r^2) / (2r), tam nam duoi mat vong.
+    auto archRadius = [&](const ArchBay& a) {
+        const float w = a.x1 - a.x0;
+        return (w * w * 0.25f + a.rise * a.rise) / (2.0f * a.rise);
+    };
+    auto archCenterY = [&](const ArchBay& a) {
+        return archSpring + a.rise - archRadius(a);
+    };
+    auto archY = [&](const ArchBay& a, float x) {
+        const float dx = x - 0.5f * (a.x0 + a.x1);
+        const float R = archRadius(a);
+        const float inner = R * R - dx * dx;
+        return archCenterY(a) + (inner > 0.0f ? std::sqrt(inner) : 0.0f);
+    };
+    auto mixColor = [](const Color& a, const Color& b, float t) {
+        t = std::clamp(t, 0.0f, 1.0f);
+        auto mix = [&](uint8_t x, uint8_t y) {
+            return static_cast<int>(std::round(x + (y - x) * t));
+        };
+        return Color(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b));
+    };
+
+    // slab(): day mot da giac phang tu z0 den z1 -> khoi dac kin 6 mat.
+    auto slab = [&](const std::vector<Vec3>& poly, float z0, float z1,
+                    const Color& color) {
+        std::vector<Vec3> front, back;
+        for (const Vec3& p : poly) {
+            front.push_back({p.x, p.y, z1});
+            back.push_back({p.x, p.y, z0});
+        }
+        piers.face(front, color);
+        std::vector<Vec3> backRev(back.rbegin(), back.rend());
+        piers.face(backRev, color);
+        for (size_t i = 0; i < poly.size(); ++i) {
+            const size_t j = (i + 1) % poly.size();
+            piers.face({back[i], back[j], front[j], front[i]}, color);
+        }
+    };
+
+    // --- Tru va mo da: khoi dac lien tu day duoi nuoc toi gio chi -----------
+    const std::vector<std::pair<float, float>> pierBays = {
+        {-9.00f, -6.00f}, {-5.20f, -4.15f}, {-2.85f, -1.80f},
+        { 1.30f,  2.35f}, { 4.20f,  5.20f}, { 5.95f,  9.00f},
+    };
+    for (const auto& bay : pierBays) {
+        const float cx = 0.5f * (bay.first + bay.second);
+        const float top = stoneTopAt(cx);
+        const float halfDepth = std::abs(cx) > 5.0f ? 1.80f : kStoneFace;
+        piers.box({cx, 0.5f * (kStoneBottom + top), 0.0f},
+                  {bay.second - bay.first, top - kStoneBottom, 2.0f * halfDepth},
+                  C_MORTAR);
+    }
+
+    // --- Tuong lung + mat vong: dai tu giac bam sat duong cung ----------------
+    for (const ArchBay& a : archBays) {
+        const int segs = std::max(10, static_cast<int>(std::round((a.x1 - a.x0) / 0.09f)));
+        std::vector<Vec3> arc;
+        arc.reserve(segs + 1);
+        for (int i = 0; i <= segs; ++i) {
+            const float x = a.x0 + (a.x1 - a.x0) * static_cast<float>(i) / segs;
+            arc.push_back({x, archY(a, x), 0.0f});
+        }
+        const float cy = archCenterY(a), cx = 0.5f * (a.x0 + a.x1);
+        for (int i = 0; i < segs; ++i) {
+            const Vec3 p0 = arc[i], p1 = arc[i + 1];
+            const float t0 = stoneTopAt(p0.x), t1 = stoneTopAt(p1.x);
+            // Dai tu giac dac kin (co mat ben) -> khong ho rao vao long tuong.
+            slab({Vec3(p0.x, p0.y, 0.0f), Vec3(p1.x, p1.y, 0.0f),
+                  Vec3(p1.x, t1, 0.0f), Vec3(p0.x, t0, 0.0f)},
+                 -kStoneFace, kStoneFace, C_MORTAR);
+            // Mat duoi vong (soffit), lui vao 3 mm de khong trung mat voi
+            // day cua dai tu giac, phap tuyen huong vao long vong.
+            const Vec3 n0 = unit(Vec3(p0.x - cx, p0.y - cy, 0.0f)) * -1.0f;
+            const Vec3 n1 = unit(Vec3(p1.x - cx, p1.y - cy, 0.0f)) * -1.0f;
+            const Vec3 s0 = p0 + n0 * 0.003f;
+            const Vec3 s1 = p1 + n1 * 0.003f;
+            piers.face({{s0.x, s0.y, -kStoneFace}, {s1.x, s1.y, -kStoneFace},
+                        {s1.x, s1.y, kStoneFace}, {s0.x, s0.y, kStoneFace}},
+                       C_MORTAR, {n0, n1, n1, n0});
+        }
+
+        // --- Vong voa: vien hinh thang xoay theo phap tuyen cung -------------
+        const int voussoirs = std::max(7, static_cast<int>(std::round((a.x1 - a.x0) / 0.22f)));
+        for (int i = 0; i < voussoirs; ++i) {
+            const float t0 = static_cast<float>(i) / voussoirs;
+            const float t1 = static_cast<float>(i + 1) / voussoirs;
+            const float jt = 0.055f / voussoirs;  // khe toa tia ~2.5 cm
+            const float x0 = a.x0 + (a.x1 - a.x0) * std::min(1.0f, t0 + jt);
+            const float x1 = a.x0 + (a.x1 - a.x0) * std::max(0.0f, t1 - jt);
+            const Vec3 p0{x0, archY(a, x0), 0.0f};
+            const Vec3 p1{x1, archY(a, x1), 0.0f};
+            const Vec3 r0 = unit(Vec3(p0.x - cx, p0.y - cy, 0.0f));
+            const Vec3 r1 = unit(Vec3(p1.x - cx, p1.y - cy, 0.0f));
+            const float depth = 0.30f + randUniform(0.0f, 0.05f);
+            // Mep trong cua vien voa lui ra 8 mm de khong trung mat voi mat
+            // duoi vong (soffit) -> tranh nhap nhay (z-fighting).
+            const float inset = 0.008f;
+            const std::vector<Vec3> poly = {
+                Vec3(p0.x + r0.x * inset, p0.y + r0.y * inset, 0.0f),
+                Vec3(p1.x + r1.x * inset, p1.y + r1.y * inset, 0.0f),
+                Vec3(p1.x + r1.x * depth, p1.y + r1.y * depth, 0.0f),
+                Vec3(p0.x + r0.x * depth, p0.y + r0.y * depth, 0.0f)};
+            const Color c = varied(Color(166, 152, 124), 0.13f);
+            for (float sz : {-1.0f, 1.0f}) {
+                const float za = sz * (kStoneFace + kShellOut - 0.004f);
+                const float zb = sz * (kStoneFace + kShellOut - 0.004f + kShellThk);
+                slab(poly, std::min(za, zb), std::max(za, zb), c);
             }
         }
     }
 
+    // --- Op da: tung vien mot, so le mach, mach voa lom --------------------
+    // Voi moi lop, tinh khoang x con dac (tru + vai vong) bang cach tru cac
+    // cung vong khoi [x0,x1] theo nua day cung tai cao do dinh lop. Nho vay
+    // mep da bam sat duong cung, khong co vien tho ra vao long vong.
+    const float rowH = 0.26f;
+    for (float sz : {-1.0f, 1.0f}) {
+        int row = 0;
+        for (float y0 = kStoneBottom + 0.05f; y0 < stoneTopAt(0.0f);
+             y0 += rowH, ++row) {
+            const float y1 = y0 + rowH - kMortar;
+            const float ym = 0.5f * (y0 + y1);
+            std::vector<std::pair<float, float>> blocked;
+            for (const ArchBay& a : archBays) {
+                const float cy = archCenterY(a);
+                const float R = archRadius(a);
+                const float cx = 0.5f * (a.x0 + a.x1);
+                if (y1 <= cy) { blocked.push_back({a.x0, a.x1}); continue; }
+                const float dh = y1 - cy;
+                const float half = dh < R ? std::sqrt(R * R - dh * dh) : 0.0f;
+                const float b0 = std::max(a.x0, cx - half);
+                const float b1 = std::min(a.x1, cx + half);
+                if (b1 > b0) blocked.push_back({b0, b1});
+            }
+            std::sort(blocked.begin(), blocked.end());
+            std::vector<std::pair<float, float>> spans = {{-9.0f, 9.0f}};
+            for (const auto& b : blocked) {
+                std::vector<std::pair<float, float>> next;
+                for (const auto& s : spans) {
+                    if (b.second <= s.first || b.first >= s.second) {
+                        next.push_back(s);
+                        continue;
+                    }
+                    if (b.first > s.first) next.push_back({s.first, b.first - kMortar});
+                    if (b.second < s.second) next.push_back({b.second + kMortar, s.second});
+                }
+                spans.swap(next);
+            }
+            for (const auto& span : spans) {
+                float x = span.first;
+                while (x < span.second - 0.10f) {
+                    const float len = std::min(randUniform(0.34f, 0.58f),
+                                               span.second - x);
+                    const float x0 = x;
+                    const float x1 = x + len;
+                    const float xm = 0.5f * (x0 + x1);
+                    if (len > 0.10f && ym < stoneTopAt(xm) - 0.02f) {
+                        Color c = varied(C_STONE_BASE, 0.12f);
+                        const float hAboveWater = ym - kWaterY;
+                        if (hAboveWater < 0.35f)
+                            c = mixColor(c, C_STONE_WET,
+                                         0.55f + 0.20f * randUniform(0.0f, 1.0f));
+                        else if (hAboveWater < 0.95f)
+                            c = mixColor(c, C_STONE_WET, 0.25f);
+                        const float zc = sz * (kStoneFace + kShellOut - 0.005f +
+                                               randUniform(0.0f, 0.006f) +
+                                               kShellThk * 0.5f);
+                        piers.box({0.5f * (x0 + x1), ym, zc},
+                                  {x1 - x0, y1 - y0, kShellThk}, c);
+                    }
+                    x += len;
+                }
+            }
+        }
+    }
+
+    // --- Gio chi 3 lop bam theo do vong cua san -----------------------------
+    const float corniceLayers[3][3] = {
+        {0.10f, -0.11f, 0.09f}, {0.08f, 0.00f, 0.16f}, {0.06f, 0.08f, 0.22f}};
+    for (int i = 0; i < 18; ++i) {
+        const float x0 = -9.0f + i, x1 = x0 + 1.0f;
+        const float top = stoneTopAt(0.5f * (x0 + x1));
+        for (const auto& layer : corniceLayers) {
+            const float yb = top + layer[1];
+            const Color c = varied(C_STONE_DRY, 0.03f);
+            for (float sz : {-1.0f, 1.0f}) {
+                const float za = sz * kStoneFace;
+                const float zb = sz * (kStoneFace + layer[2]);
+                slab({Vec3(x0, yb, 0.0f), Vec3(x1, yb, 0.0f),
+                      Vec3(x1, yb + layer[0], 0.0f), Vec3(x0, yb + layer[0], 0.0f)},
+                     std::min(za, zb), std::max(za, zb), c);
+            }
+        }
+        // Mat tren gio chi (dong kin khoi loi).
+        piers.face({{x0, top, 1.80f}, {x1, top, 1.80f},
+                    {x1, top, -1.80f}, {x0, top, -1.80f}},
+                   C_MORTAR, {Vec3(0, 1, 0), Vec3(0, 1, 0), Vec3(0, 1, 0), Vec3(0, 1, 0)});
+    }
+
+    // --- Dai gom do cham luoi duoi gio chi (gian giua) ----------------------
+    {
+        const float yb = stoneTopAt(0.0f) - 0.40f;
+        const float zc = 1.70f + kShellOut + kShellThk + 0.02f;
+        int cell = 0;
+        for (float x = -2.80f; x < 2.30f; x += 0.155f, ++cell) {
+            const Color c = (cell % 2 == 0) ? varied(C_TERRACOTTA, 0.05f)
+                                            : tint(C_TERRACOTTA, 0.62f);
+            for (float sz : {-1.0f, 1.0f}) {
+                piers.box({x + 0.0775f, yb + 0.10f, sz * zc},
+                          {0.135f, 0.20f, 0.04f}, c);
+                piers.box({x + 0.0775f, yb + 0.30f, sz * zc},
+                          {0.135f, 0.06f, 0.045f}, tint(C_TERRACOTTA, 1.05f));
+            }
+        }
+    }
+
+    // --- Mat san tuong hai ben (gia lap mat cat ngang cua san) -------------
     for (int i = 0; i < 95; ++i) {
         float x = -9.0f + (i + 0.5f) * 18.0f / 95.0f;
-        float y = floor_y(x);
+        float y = deckFloor(x);
         for (float side : {-1.0f, 1.0f}) {
             Color wall_color = varied(i % 4 == 0 ? C_WALL_GRAY : C_WALL_WHITE, 0.02f);
             piers.box({x, y - 0.25f, side * 1.46f}, {18.0f / 95.0f + 0.002f, 0.36f, 0.35f}, wall_color);
@@ -698,12 +923,31 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
         }
     }
 
+    // --- Bac thang hai dau, ha tu san moi xuong mat bo (1.15 m) --------------
     for (float s : {-1.0f, 1.0f}) {
-        for (int st = 0; st < 3; ++st) {
-            float step_x = s * (9.15f + st * 0.32f);
-            float step_y = 1.16f - st * 0.12f;
-            piers.box({step_x, step_y, 0}, {0.34f, 0.12f, 2.80f}, varied(C_STONE_DRY, 0.05f));
+        for (int st = 0; st < 8; ++st) {
+            const float step_x = s * (9.02f + st * 0.30f);
+            const float step_top = deckFloor(9.0f) - (st + 1) * 0.165f;
+            piers.box({step_x, step_top - 0.09f, 0.0f}, {0.30f, 0.18f, 2.80f},
+                      varied(C_STONE_DRY, 0.05f));
         }
+    }
+
+    // --- Tuong ho vo cua nha bo ke ben phai ---------------------------------
+    // Theo anh that: day la buc tuong dung tren mat quay, lui ve sau mat cau
+    // chu khong dinh vao mo da; chan tuong la chan da cuoi. Ben trai khong co
+    // mang tuong do nao gan voi cau.
+    {
+        const float wallBase = 1.15f;
+        const float wallZ = 3.40f;
+        piers.box({10.70f, 0.5f * (wallBase + 4.98f), wallZ},
+                  {4.20f, 4.98f - wallBase, 0.50f}, varied(C_LIME_RED, 0.04f));
+        // chan da cuoi + chi tuong
+        for (int i = 0; i < 18; ++i) {
+            piers.box({8.75f + i * 0.235f, wallBase + 0.28f, wallZ},
+                      {0.24f, 0.56f, 0.56f}, varied(Color(122, 116, 100), 0.10f));
+        }
+        piers.box({10.70f, 4.99f, wallZ}, {4.32f, 0.14f, 0.60f}, tint(C_LIME_RED, 1.10f));
     }
 
     // -------------------------------------------------------------------------
@@ -803,9 +1047,8 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
         float x = s * 7.72f;
         for (float side : {-1.0f, 1.0f}) {
             float z = side * 1.50f;
-            gate.box({x, 2.29f, z}, {2.64f, 2.42f, 0.32f}, varied(C_LIME_RED, 0.03f));
-            cornice(gate, x, 1.19f, z, 2.64f, 0.34f, tint(C_LIME_RED, 0.86f));
-            cornice(gate, x, 3.40f, z, 2.64f, 0.34f, tint(C_LIME_RED, 1.10f));
+            // GĐ 2: bo 4 tam tuong ho vo phang lo lung o day; tuong do nay
+            // duoc dung lien khoi da trong H01_Masonry.
             gate.box({s * 8.92f, 2.28f, side * 1.13f}, {0.39f, 2.30f, 0.92f}, C_LIME_RED);
             cornice(gate, s * 8.92f, 1.24f, side * 1.13f, 0.39f, 0.92f, tint(C_LIME_RED, 0.86f));
 
@@ -1197,6 +1440,17 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
         }
     }
 
+    // GĐ 2: chi dich theo truc y toan bo ket cau nam tren san, dung mot hang
+    // so duy nhat. Hinh dang tung part khong doi, chi doi do cao.
+    for (const char* node : {"H02_Deck", "H03_Timber", "H04_Rails",
+                             "H05_Portals", "H06_RoofTiles", "H07_Ceramics",
+                             "H08_Shrine", "H09_Plaque", "H10_DoorEyes"}) {
+        Mesh& mesh = scene[node];
+        for (size_t i = 1; i < mesh.pos.size(); i += 3) {
+            mesh.pos[i] += kDeckLift;
+        }
+    }
+
     return scene;
 }
 
@@ -1259,6 +1513,10 @@ int main(int argc, char** argv) {
             }
         }
         std::cout << "Build complete:\n";
+        for (const auto& pair : scene) {
+            std::cout << "  " << pair.first << ": " << pair.second.idx.size() / 3
+                      << " triangles\n";
+        }
         std::cout << "  Monument parts: " << monumentCount << " nodes, " << triMonument << " triangles\n";
         std::cout << "  Environment:    " << envCount << " nodes, " << triEnv << " triangles\n";
         std::cout << "  Total:          " << scene.size() << " nodes, " << (triMonument + triEnv) << " triangles\n";
