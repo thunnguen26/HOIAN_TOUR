@@ -50,6 +50,10 @@ struct MapViewpoint {
     std::string nameVi;
     Vec3 position;
     Vec3 target;
+    // Vertical field of view, in degrees. Optional in the manifest so that a
+    // viewpoint can reproduce the framing of a reference photograph without
+    // changing the default lens used by the other views.
+    float fieldOfViewDegrees = 60.0f;
 };
 
 struct MapPart {

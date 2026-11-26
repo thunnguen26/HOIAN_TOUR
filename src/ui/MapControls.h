@@ -21,6 +21,7 @@ inline void setCameraViewpoint(Camera& camera,
                            viewpoint.target.z);
     const glm::vec3 direction = glm::normalize(target - position);
     camera.setPosition(position);
+    camera.setFieldOfView(viewpoint.fieldOfViewDegrees);
     camera.setYawPitch(
         glm::degrees(std::atan2(-direction.x, -direction.z)),
         glm::degrees(std::asin(glm::clamp(direction.y, -1.0f, 1.0f))));

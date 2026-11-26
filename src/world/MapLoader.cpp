@@ -620,7 +620,9 @@ MapLoadResult loadMapManifest(const std::filesystem::path& manifestPath,
                          "must be an object");
                 continue;
             }
-            checkUnknownKeys(item, {"key", "name_vi", "position", "target"},
+            checkUnknownKeys(item,
+                             {"key", "name_vi", "position", "target",
+                              "fov_deg"},
                              pointer, result, expectedMapId);
 
             MapViewpoint viewpoint;
@@ -666,6 +668,21 @@ MapLoadResult loadMapManifest(const std::filesystem::path& manifestPath,
                 }
             } else {
                 valid = false;
+            }
+            if (item.contains("fov_deg")) {
+                if (const auto fov = readNumber(item, "fov_deg", pointer,
+                                                result, expectedMapId)) {
+                    if (*fov < 10.0 || *fov > 120.0) {
+                        addError(result, expectedMapId, pointer + "/fov_deg",
+                                 "must be between 10 and 120 degrees");
+                        valid = false;
+                    } else {
+                        viewpoint.fieldOfViewDegrees =
+                            static_cast<float>(*fov);
+                    }
+                } else {
+                    valid = false;
+                }
             }
 
             if (valid) {

@@ -4,7 +4,7 @@
 
 namespace vlt {
 
-// Tracks wall-clock delta time and a smoothed FPS estimate.
+// Tracks wall-clock delta time and a three-second FPS estimate.
 class Time {
 public:
     Time();
@@ -23,7 +23,7 @@ private:
     double m_deltaSeconds = 0.0;
     double m_elapsedSeconds = 0.0;
 
-    double m_fpsAccumulator = 0.0;
+    Clock::time_point m_fpsSampleStart;
     int m_fpsFrameCount = 0;
     double m_fps = 0.0;
 };

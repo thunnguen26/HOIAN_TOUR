@@ -4,6 +4,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -18,8 +19,10 @@
 #include "core/Log.h"
 #include "core/SceneManager.h"
 #include "graphics/GL.h"
+#include "graphics/DirectionalShadowMap.h"
 #include "graphics/HotspotRenderer.h"
 #include "graphics/ImageWriter.h"
+#include "graphics/MapShaderSources.h"
 #include "graphics/Model.h"
 #include "graphics/ModelAsset.h"
 #include "graphics/ShaderProgram.h"
@@ -32,139 +35,15 @@
 namespace vlt {
 namespace {
 
-constexpr const char* kVertexShader = R"(#version 330 core
-layout (location = 0) in vec3 aPosition;
-layout (location = 1) in vec3 aNormal;
-layout (location = 2) in vec3 aColor;
-
-uniform mat4 uMvp;
-uniform mat4 uModel;
-uniform mat3 uNormalMatrix;
-
-out vec3 vNormal;
-out vec3 vColor;
-out vec3 vWorldPosition;
-
-void main() {
-    vNormal = normalize(uNormalMatrix * aNormal);
-    vColor = aColor;
-    vWorldPosition = (uModel * vec4(aPosition, 1.0)).xyz;
-    gl_Position = uMvp * vec4(aPosition, 1.0);
-}
-)";
-
-constexpr const char* kFragmentShader = R"(#version 330 core
-in vec3 vNormal;
-in vec3 vColor;
-in vec3 vWorldPosition;
-uniform vec3 uLightDirection;
-uniform vec3 uCameraPosition;
-uniform float uMetallic;
-uniform float uRoughness;
-uniform int uHighlighted;
-out vec4 FragColor;
-
-const float kPi = 3.14159265359;
-
-float distributionGGX(vec3 normal, vec3 halfway, float roughness) {
-    float alpha = roughness * roughness;
-    float alphaSquared = alpha * alpha;
-    float normalHalfway = max(dot(normal, halfway), 0.0);
-    float denominator = normalHalfway * normalHalfway *
-                        (alphaSquared - 1.0) + 1.0;
-    return alphaSquared / max(kPi * denominator * denominator, 0.0001);
-}
-
-float geometrySchlickGGX(float normalView, float roughness) {
-    float r = roughness + 1.0;
-    float k = (r * r) / 8.0;
-    return normalView / max(normalView * (1.0 - k) + k, 0.0001);
-}
-
-float geometrySmith(vec3 normal, vec3 view, vec3 light, float roughness) {
-    float normalView = max(dot(normal, view), 0.0);
-    float normalLight = max(dot(normal, light), 0.0);
-    return geometrySchlickGGX(normalView, roughness) *
-           geometrySchlickGGX(normalLight, roughness);
-}
-
-vec3 fresnelSchlick(float viewHalfway, vec3 reflectanceAtZero) {
-    return reflectanceAtZero +
-           (1.0 - reflectanceAtZero) *
-               pow(1.0 - clamp(viewHalfway, 0.0, 1.0), 5.0);
-}
-
-float hashPosition(vec3 position) {
-    vec3 permuted = fract(position * 0.1031);
-    permuted += dot(permuted, permuted.yzx + 33.33);
-    return fract((permuted.x + permuted.y) * permuted.z);
-}
-
-float valueNoise(vec3 position) {
-    vec3 cell = floor(position);
-    vec3 offset = fract(position);
-    offset = offset * offset * (3.0 - 2.0 * offset);
-    float lower = mix(
-        mix(hashPosition(cell), hashPosition(cell + vec3(1.0, 0.0, 0.0)),
-            offset.x),
-        mix(hashPosition(cell + vec3(0.0, 1.0, 0.0)),
-            hashPosition(cell + vec3(1.0, 1.0, 0.0)), offset.x),
-        offset.y);
-    float upper = mix(
-        mix(hashPosition(cell + vec3(0.0, 0.0, 1.0)),
-            hashPosition(cell + vec3(1.0, 0.0, 1.0)), offset.x),
-        mix(hashPosition(cell + vec3(0.0, 1.0, 1.0)),
-            hashPosition(cell + vec3(1.0, 1.0, 1.0)), offset.x),
-        offset.y);
-    return mix(lower, upper, offset.z);
-}
-
-void main() {
-    vec3 normal = normalize(vNormal);
-    vec3 view = normalize(uCameraPosition - vWorldPosition);
-    vec3 light = normalize(uLightDirection);
-    vec3 halfway = normalize(view + light);
-    vec3 albedo = max(vColor, vec3(0.0));
-    float metallic = clamp(uMetallic, 0.0, 1.0);
-    float roughness = clamp(uRoughness, 0.04, 1.0);
-    float surfaceGrain = valueNoise(vWorldPosition * 0.75);
-    float textureWeight = mix(0.05, 0.13, roughness) *
-                          (1.0 - 0.65 * metallic);
-    albedo *= 1.0 + (surfaceGrain - 0.5) * textureWeight;
-    roughness = clamp(
-        roughness + (surfaceGrain - 0.5) * 0.08 * roughness, 0.04, 1.0);
-    float normalLight = max(dot(normal, light), 0.0);
-    float normalView = max(dot(normal, view), 0.0);
-    vec3 reflectanceAtZero = mix(vec3(0.04), albedo, metallic);
-    float distribution =
-        distributionGGX(normal, halfway, roughness);
-    float geometry = geometrySmith(normal, view, light, roughness);
-    vec3 fresnel = fresnelSchlick(max(dot(halfway, view), 0.0),
-                                  reflectanceAtZero);
-    vec3 specular = distribution * geometry * fresnel /
-                    max(4.0 * normalView * normalLight, 0.001);
-    vec3 diffuseWeight = (vec3(1.0) - fresnel) * (1.0 - metallic);
-    vec3 radiance = vec3(2.2, 2.15, 2.0);
-    vec3 direct = (diffuseWeight * albedo / kPi + specular) *
-                  radiance * normalLight;
-    vec3 ambientDiffuse =
-        albedo * vec3(0.28, 0.30, 0.34) * (1.0 - metallic);
-    vec3 ambientSpecular =
-        reflectanceAtZero * vec3(0.20, 0.22, 0.25);
-    vec3 ambient = ambientDiffuse + ambientSpecular;
-    vec3 shaded = ambient + direct;
-    shaded = shaded / (shaded + vec3(1.0));
-    shaded = pow(shaded, vec3(1.0 / 2.2));
-    if (uHighlighted != 0) {
-        shaded = mix(shaded, vec3(1.0, 0.78, 0.22), 0.45);
-    }
-    FragColor = vec4(shaded, 1.0);
-}
-)";
-
 constexpr float kHotspotPickRadius = 4.0f;
 constexpr int kCaptureWidth = 1600;
 constexpr int kCaptureHeight = 900;
+constexpr glm::vec3 kShadowRegionCenter(0.0f, 0.0f, 0.0f);
+constexpr glm::vec3 kSunColor(1.0f, 0.85f, 0.65f);
+constexpr glm::vec3 kSkyTopColor(0.025f, 0.075f, 0.24f);
+constexpr glm::vec3 kSkyHorizonColor(0.62f, 0.39f, 0.22f);
+constexpr glm::vec3 kAmbientSkyColor(0.22f, 0.30f, 0.43f);
+constexpr glm::vec3 kAmbientGroundColor(0.34f, 0.22f, 0.12f);
 
 }  // namespace
 
@@ -229,14 +108,42 @@ void MapScene::onLoad() {
                              m_mapData.startCamera.pitchDegrees);
         m_camera.setMoveSpeed(m_moveSpeed);
 
-        m_shader =
-            std::make_unique<ShaderProgram>(kVertexShader, kFragmentShader);
+        const std::string sceneFragment =
+            shader_sources::composeFragmentShader(
+                shader_sources::kSceneFragmentDeclarations,
+                shader_sources::kSceneFragmentMain);
+        const std::string skyFragment =
+            shader_sources::composeFragmentShader(
+                shader_sources::kSkyFragmentDeclarations,
+                shader_sources::kSkyFragmentMain);
+        m_shader = std::make_unique<ShaderProgram>(
+            shader_sources::kSceneVertex, sceneFragment.c_str());
+        m_depthShader = std::make_unique<ShaderProgram>(
+            shader_sources::kDepthVertex, shader_sources::kDepthFragment);
+        m_skyShader = std::make_unique<ShaderProgram>(
+            shader_sources::kSkyVertex, skyFragment.c_str());
+        m_shadowDepthDebugShader = std::make_unique<ShaderProgram>(
+            shader_sources::kSkyVertex,
+            shader_sources::kShadowDepthDebugFragment);
         m_model = std::make_unique<Model>(std::move(importedModel));
+        m_shadowMap = std::make_unique<DirectionalShadowMap>();
+        if (!m_shadowMap->initialize(2048)) {
+            throw std::runtime_error(
+                "failed to initialize the 2048x2048 shadow map");
+        }
+        glGenVertexArrays(1, &m_skyVertexArray);
+        if (m_skyVertexArray == 0) {
+            throw std::runtime_error("failed to create the sky vertex array");
+        }
         m_hotspotRenderer =
             std::make_unique<HotspotRenderer>(m_mapData.hotspots);
         m_ui = std::make_unique<ImGuiLayer>();
         m_ui->initialize(glfwGetCurrentContext());
+        glDisable(GL_FRAMEBUFFER_SRGB);
+        m_shader->use();
+        m_shader->setInt("uShadowMap", 0);
         m_mapLoaded = true;
+        logShadowConfiguration();
 
         VLT_LOG_INFO(
             "Loaded map '%s' (schema %d): %s / %s, %s — %zu viewpoints, "
@@ -253,8 +160,16 @@ void MapScene::onLoad() {
     } catch (const std::exception& error) {
         m_ui.reset();
         m_hotspotRenderer.reset();
+        m_shadowMap.reset();
         m_model.reset();
         m_shader.reset();
+        m_depthShader.reset();
+        m_skyShader.reset();
+        m_shadowDepthDebugShader.reset();
+        if (m_skyVertexArray != 0) {
+            glDeleteVertexArrays(1, &m_skyVertexArray);
+            m_skyVertexArray = 0;
+        }
         VLT_LOG_ERROR("Map '%s' initialization failed: %s", m_mapId.c_str(),
                       error.what());
     }
@@ -266,7 +181,15 @@ void MapScene::onUnload() {
     m_ui.reset();
     m_hotspotRenderer.reset();
     m_model.reset();
+    m_shadowMap.reset();
     m_shader.reset();
+    m_depthShader.reset();
+    m_skyShader.reset();
+    m_shadowDepthDebugShader.reset();
+    if (m_skyVertexArray != 0) {
+        glDeleteVertexArrays(1, &m_skyVertexArray);
+        m_skyVertexArray = 0;
+    }
     m_mapLoaded = false;
     m_selectedPartIndex.reset();
     m_selectedHotspotIndex.reset();
@@ -281,19 +204,102 @@ void MapScene::update(double deltaSeconds, const Input& input) {
 
     if (m_mapLoaded) {
         m_frameTimeMilliseconds = deltaSeconds * 1000.0;
-        m_fps = deltaSeconds > 0.0 ? 1.0 / deltaSeconds : 0.0;
+        const auto now = std::chrono::steady_clock::now();
+        if (m_fpsSampleStart.time_since_epoch().count() == 0) {
+            m_fpsSampleStart = now;
+        }
+        ++m_fpsSampleFrameCount;
+        const double sampleDuration =
+            std::chrono::duration<double>(now - m_fpsSampleStart).count();
+        if (sampleDuration >= 3.0) {
+            m_fps = static_cast<double>(m_fpsSampleFrameCount) /
+                    sampleDuration;
+            m_fpsSampleStart = now;
+            m_fpsSampleFrameCount = 0;
+        }
 
         if (input.wasKeyPressed(GLFW_KEY_F11)) {
             captureAllViews("baseline");
         } else if (input.wasKeyPressed(GLFW_KEY_F12)) {
             captureCurrentView("capture");
+        } else if (input.wasKeyPressed(GLFW_KEY_F10)) {
+            captureAllViews("phase1b");
+        } else if (input.wasKeyPressed(GLFW_KEY_0)) {
+            // Phase 2 adds the reference-elevation viewpoint, so the capture
+            // set grows to five views.
+            const std::size_t available = m_mapData.viewpoints.size();
+            captureAllViews("phase2", available < 5 ? available : 5);
+        } else if (input.wasKeyPressed(GLFW_KEY_P)) {
+            captureDiagnosticView(0, 4, "phase2_before_view5");
+        } else if (input.wasKeyPressed(GLFW_KEY_F9)) {
+            captureSunElevation(15.0f, "phase1_view1_low");
+        } else if (input.wasKeyPressed(GLFW_KEY_F8)) {
+            captureSunElevation(60.0f, "phase1_view1_high");
+        } else if (input.wasKeyPressed(GLFW_KEY_F7)) {
+            captureShadowFactorDebug(1, "phase1b_shadow_factor_view2");
+        } else if (input.wasKeyPressed(GLFW_KEY_F6)) {
+            captureDiagnosticView(
+                1, 0, "phase1b_direct_shadow_az270_view1", 270.0f);
+        } else if (input.wasKeyPressed(GLFW_KEY_F5)) {
+            captureDiagnosticView(
+                1, 0, "phase1b_direct_shadow_az90_view1", 90.0f);
+        } else if (input.wasKeyPressed(GLFW_KEY_F4)) {
+            captureDiagnosticView(
+                1, 0, "phase1b_direct_shadow_az0_view1", 0.0f);
+        } else if (input.wasKeyPressed(GLFW_KEY_F3) &&
+                   m_shadowMap != nullptr) {
+            const int requestedResolution =
+                m_shadowMap->resolution() == 2048 ? 4096 : 2048;
+            if (m_shadowMap->setResolution(requestedResolution)) {
+                m_shadowMapDirty = true;
+                logShadowConfiguration();
+                resetFpsSampler();
+            } else {
+                VLT_LOG_ERROR("Could not switch shadow map to %dx%d.",
+                              requestedResolution, requestedResolution);
+            }
+        } else if (input.wasKeyPressed(GLFW_KEY_F2) &&
+                   m_shadowMap != nullptr) {
+            m_shadowsEnabled = true;
+            m_skyEnabled = true;
+            m_fogEnabled = true;
+            m_debugMode = 0;
+            m_sunAzimuthDegrees = 0.0f;
+            m_sunElevationDegrees = 35.0f;
+            m_sunIntensity = 1.5f;
+            m_shadowBias = 1.0f;
+            m_pcfRadius = 1;
+            m_shadowRegionRadius = 45.0f;
+            if (m_shadowMap->resolution() != 2048 &&
+                !m_shadowMap->setResolution(2048)) {
+                VLT_LOG_ERROR("Could not switch shadow map to 2048x2048.");
+            }
+            if (!m_mapData.viewpoints.empty()) {
+                setCameraViewpoint(m_camera, m_mapData.viewpoints[0]);
+            }
+            m_shadowMapDirty = true;
+            logShadowConfiguration();
+            resetFpsSampler();
+        } else if (input.wasKeyPressed(GLFW_KEY_F1)) {
+            m_shadowsEnabled = false;
+            m_skyEnabled = false;
+            m_fogEnabled = false;
+            m_debugMode = 0;
+            resetFpsSampler();
+        } else if (input.wasKeyPressed(GLFW_KEY_G)) {
+            captureDiagnosticView(2, 0, "phase1b_ambient_view1");
+        } else if (input.wasKeyPressed(GLFW_KEY_H)) {
+            captureShadowFactorDebug(2, "phase1b_shadow_factor_view3");
+        } else if (input.wasKeyPressed(GLFW_KEY_J)) {
+            captureDiagnosticView(4, 1, "phase1b_shadow_depth_view2");
         }
 
         if (m_captureAllActive) {
-            if (m_captureViewIndex < 4 &&
+            if (m_captureViewIndex < m_captureViewCount &&
                 m_captureViewIndex < m_mapData.viewpoints.size()) {
                 setCameraViewpoint(m_camera,
                                    m_mapData.viewpoints[m_captureViewIndex]);
+                resetFpsSampler();
                 m_captureFramePending = true;
             }
             return;
@@ -312,6 +318,7 @@ void MapScene::update(double deltaSeconds, const Input& input) {
             const int key = GLFW_KEY_1 + viewpoint.key - 1;
             if (input.wasKeyPressed(key)) {
                 setCameraViewpoint(m_camera, viewpoint);
+                resetFpsSampler();
                 break;
             }
         }
@@ -411,10 +418,119 @@ void MapScene::render() {
         viewport[2] > 0 && viewport[3] > 0
             ? static_cast<float>(viewport[2]) / static_cast<float>(viewport[3])
             : 16.0f / 9.0f;
+    if (m_mapLoaded && m_model != nullptr && m_shadowMap != nullptr &&
+        m_depthShader != nullptr &&
+        (m_shadowsEnabled || m_debugMode == 4)) {
+        if (m_renderedShadowAzimuthDegrees != m_sunAzimuthDegrees ||
+            m_renderedShadowElevationDegrees != m_sunElevationDegrees ||
+            m_renderedShadowRegionRadius != m_shadowRegionRadius ||
+            m_renderedShadowResolution != m_shadowMap->resolution()) {
+            m_shadowMapDirty = true;
+        }
+        if (m_shadowMapDirty) {
+            renderShadowPass(sunDirection());
+        }
+    }
     if (m_captureFramePending) {
         capturePendingFrame(restoreAspectRatio);
     }
     renderSceneContents();
+}
+
+void MapScene::renderShadowPass(const glm::vec3& directionToLight) {
+    const auto startTime = std::chrono::steady_clock::now();
+    m_lightSpaceMatrix = m_shadowMap->lightSpaceMatrix(
+        kShadowRegionCenter, directionToLight, m_shadowRegionRadius);
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    GLint previousViewport[4] = {0, 0, 0, 0};
+    GLboolean previousDepthMask = GL_TRUE;
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &previousDepthMask);
+
+    m_shadowMap->bindForWriting();
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    m_depthShader->use();
+    m_depthShader->setVec3("uShadowRegionCenter", kShadowRegionCenter);
+    m_depthShader->setFloat("uShadowRegionRadius", m_shadowRegionRadius);
+    m_model->drawDepth(*m_depthShader, m_lightSpaceMatrix, "ENV_Water");
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
+                      static_cast<GLuint>(previousDrawFramebuffer));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,
+                      static_cast<GLuint>(previousReadFramebuffer));
+    glViewport(previousViewport[0], previousViewport[1], previousViewport[2],
+               previousViewport[3]);
+    glDepthMask(previousDepthMask);
+    if (depthTestEnabled == GL_TRUE) {
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
+    if (cullFaceEnabled == GL_TRUE) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
+
+    m_shadowMapDirty = false;
+    m_renderedShadowAzimuthDegrees = m_sunAzimuthDegrees;
+    m_renderedShadowElevationDegrees = m_sunElevationDegrees;
+    m_renderedShadowRegionRadius = m_shadowRegionRadius;
+    m_renderedShadowResolution = m_shadowMap->resolution();
+    const double renderTimeMilliseconds =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - startTime)
+            .count();
+    VLT_LOG_INFO(
+        "Shadow map redrawn: %dx%d, sphere radius=%.1f m, sun=(%.1f°, "
+        "%.1f°), depth pass %.2f ms.",
+        m_shadowMap->resolution(), m_shadowMap->resolution(),
+        m_shadowRegionRadius, m_sunAzimuthDegrees, m_sunElevationDegrees,
+        renderTimeMilliseconds);
+}
+
+void MapScene::renderSkyPass(const glm::mat4& inverseViewProjection,
+                             const glm::vec3& directionToLight) {
+    if (m_skyShader == nullptr || m_skyVertexArray == 0) {
+        return;
+    }
+
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean previousDepthMask = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &previousDepthMask);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+
+    m_skyShader->use();
+    m_skyShader->setMat4("uInverseViewProjection", inverseViewProjection);
+    m_skyShader->setVec3("uCameraPosition", m_camera.position());
+    m_skyShader->setVec3("uSunDirection", directionToLight);
+    m_skyShader->setVec3("uSunColor", kSunColor);
+    m_skyShader->setFloat("uSunIntensity", m_sunIntensity);
+    m_skyShader->setVec3("uSkyTopColor", kSkyTopColor);
+    m_skyShader->setVec3("uSkyHorizonColor", kSkyHorizonColor);
+    m_skyShader->setFloat("uExposure", m_exposure);
+    m_skyShader->setInt("uToneMappingEnabled",
+                        m_toneMappingEnabled ? 1 : 0);
+    glBindVertexArray(m_skyVertexArray);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+
+    glDepthMask(previousDepthMask);
+    if (depthTestEnabled == GL_TRUE) {
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
 }
 
 void MapScene::renderSceneContents() {
@@ -424,22 +540,71 @@ void MapScene::renderSceneContents() {
         return;
     }
 
-    glClearColor(0.52f, 0.62f, 0.74f, 1.0f);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    if (m_debugMode == 4) {
+        renderShadowDepthDebug();
+        return;
+    }
 
     if (m_shader && m_model) {
         glEnable(GL_DEPTH_TEST);
         const glm::mat4 viewProjection =
             m_camera.projectionMatrix() * m_camera.viewMatrix();
-        const glm::vec3 lightDirection =
-            glm::normalize(glm::vec3(-0.4f, 1.0f, 0.35f));
+        const glm::vec3 lightDirection = sunDirection();
+        if (m_skyEnabled && m_debugMode == 0) {
+            renderSkyPass(glm::inverse(viewProjection), lightDirection);
+        }
+
+        m_shader->use();
+        m_shader->setVec3("uSunColor", kSunColor);
+        m_shader->setFloat("uSunIntensity", m_sunIntensity);
+        m_shader->setVec3("uAmbientSkyColor", kAmbientSkyColor);
+        m_shader->setVec3("uAmbientGroundColor", kAmbientGroundColor);
+        m_shader->setMat4("uLightSpaceMatrix", m_lightSpaceMatrix);
+        m_shader->setVec3("uShadowRegionCenter", kShadowRegionCenter);
+        m_shader->setFloat("uShadowRegionRadius", m_shadowRegionRadius);
+        const int shadowResolution =
+            m_shadowMap != nullptr ? m_shadowMap->resolution() : 0;
+        m_shader->setFloat(
+            "uShadowTexelSize",
+            shadowResolution > 0 ? 1.0f / static_cast<float>(shadowResolution)
+                                 : 0.0f);
+        m_shader->setFloat(
+            "uShadowTexelWorldSize",
+            m_shadowMap != nullptr
+                ? m_shadowMap->texelWorldSize(m_shadowRegionRadius)
+                : 0.0f);
+        m_shader->setFloat("uShadowBias", m_shadowBias);
+        m_shader->setInt("uPcfRadius", m_pcfRadius);
+        m_shader->setInt("uShadowEnabled",
+                         m_shadowsEnabled && m_shadowMap != nullptr ? 1 : 0);
+        m_shader->setInt("uDebugMode", m_debugMode);
+        m_shader->setInt("uFogEnabled", m_fogEnabled ? 1 : 0);
+        m_shader->setFloat("uFogDensity", m_fogDensity);
+        m_shader->setVec3("uFogColor", kSkyHorizonColor);
+        m_shader->setFloat("uExposure", m_exposure);
+        m_shader->setInt("uToneMappingEnabled",
+                         m_toneMappingEnabled ? 1 : 0);
+
+        GLint previousActiveTexture = GL_TEXTURE0;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+        glActiveTexture(GL_TEXTURE0);
+        GLint previousTexture = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+        if (m_shadowMap != nullptr) {
+            m_shadowMap->bindTexture(0);
+        }
         const std::string highlightedNode =
             m_selectedPartIndex
                 ? m_mapData.parts[*m_selectedPartIndex].node
                 : std::string();
         m_model->draw(*m_shader, viewProjection, m_camera.position(),
                       lightDirection, highlightedNode);
-        if (m_hotspotRenderer) {
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+        glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+        if (m_hotspotRenderer && m_debugMode == 0) {
             m_hotspotRenderer->draw(
                 viewProjection,
                 m_selectedHotspotIndex.value_or(
@@ -448,11 +613,59 @@ void MapScene::renderSceneContents() {
     }
 }
 
-void MapScene::captureAllViews(const std::string& prefix) {
-    if (!m_mapLoaded || m_mapData.viewpoints.size() < 4) {
+void MapScene::renderShadowDepthDebug() {
+    if (m_shadowDepthDebugShader == nullptr || m_shadowMap == nullptr ||
+        m_skyVertexArray == 0) {
+        return;
+    }
+
+    GLint previousActiveTexture = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glActiveTexture(GL_TEXTURE0);
+    GLint previousTexture = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    m_shadowMap->bindTexture(0);
+    GLint previousCompareMode = GL_COMPARE_REF_TO_TEXTURE;
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE,
+                        &previousCompareMode);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean previousDepthMask = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &previousDepthMask);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    m_shadowDepthDebugShader->use();
+    m_shadowDepthDebugShader->setInt("uShadowDepth", 0);
+    glBindVertexArray(m_skyVertexArray);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glDepthMask(previousDepthMask);
+    if (depthTestEnabled == GL_TRUE) {
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE,
+                    previousCompareMode);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
+}
+
+void MapScene::resetFpsSampler() {
+    m_fps = 0.0;
+    m_fpsSampleStart = std::chrono::steady_clock::now();
+    m_fpsSampleFrameCount = 0;
+}
+
+void MapScene::captureAllViews(const std::string& prefix,
+                               std::size_t viewCount) {
+    if (!m_mapLoaded || m_mapData.viewpoints.size() < viewCount) {
         VLT_LOG_ERROR(
-            "Cannot capture four viewpoints: map is not loaded or has fewer "
-            "than four views.");
+            "Cannot capture %zu viewpoints: map is not loaded or has fewer "
+            "than %zu views.",
+            viewCount, viewCount);
         return;
     }
     if (m_captureAllActive || m_captureSinglePending) {
@@ -472,8 +685,28 @@ void MapScene::captureAllViews(const std::string& prefix) {
 
     m_capturePrefix = prefix;
     m_captureViewIndex = 0;
+    m_captureViewCount = viewCount;
+    m_debugModeBeforeCapture = m_debugMode;
+    m_shadowsEnabledBeforeCapture = m_shadowsEnabled;
+    if (prefix == "phase1b") {
+        m_shadowsEnabled = true;
+        m_skyEnabled = true;
+        m_fogEnabled = true;
+        m_toneMappingEnabled = true;
+        if (m_shadowMap != nullptr &&
+            m_shadowMap->resolution() != 2048 &&
+            !m_shadowMap->setResolution(2048)) {
+            VLT_LOG_ERROR("Could not switch shadow map to 2048x2048.");
+            m_shadowsEnabled = m_shadowsEnabledBeforeCapture;
+            return;
+        }
+        m_shadowMapDirty = true;
+    }
+    m_debugMode = 0;
+    m_restoreDebugModeAfterCapture = true;
     m_captureAllActive = true;
-    VLT_LOG_INFO("Capturing four views at %dx%d (fixed 16:9).",
+    resetFpsSampler();
+    VLT_LOG_INFO("Capturing %zu views at %dx%d (fixed 16:9).", viewCount,
                  kCaptureWidth, kCaptureHeight);
 }
 
@@ -498,8 +731,107 @@ void MapScene::captureCurrentView(const std::string& name) {
 
     m_captureSingleName = name;
     m_captureSinglePending = true;
+    resetFpsSampler();
     VLT_LOG_INFO("Capturing current view at %dx%d (fixed 16:9).",
                  kCaptureWidth, kCaptureHeight);
+}
+
+void MapScene::captureSunTrial(float azimuthDegrees, const std::string& name) {
+    if (!m_mapLoaded || m_mapData.viewpoints.size() < 2) {
+        VLT_LOG_ERROR("Cannot capture a sun trial without viewpoint 2.");
+        return;
+    }
+    if (m_captureAllActive || m_captureSinglePending) {
+        VLT_LOG_WARN("A screenshot capture is already in progress.");
+        return;
+    }
+    m_sunAzimuthDegrees = azimuthDegrees;
+    m_shadowMapDirty = true;
+    setCameraViewpoint(m_camera, m_mapData.viewpoints[1]);
+    resetFpsSampler();
+    captureCurrentView(name);
+}
+
+void MapScene::captureSunElevation(float elevationDegrees,
+                                   const std::string& name) {
+    if (!m_mapLoaded || m_mapData.viewpoints.empty()) {
+        VLT_LOG_ERROR("Cannot capture a sun elevation without viewpoint 1.");
+        return;
+    }
+    if (m_captureAllActive || m_captureSinglePending) {
+        VLT_LOG_WARN("A screenshot capture is already in progress.");
+        return;
+    }
+    m_sunElevationDegrees = elevationDegrees;
+    m_shadowMapDirty = true;
+    setCameraViewpoint(m_camera, m_mapData.viewpoints[0]);
+    resetFpsSampler();
+    captureCurrentView(name);
+}
+
+void MapScene::captureDiagnosticView(
+    int debugMode, std::size_t viewpointIndex, const std::string& name,
+    std::optional<float> azimuthDegrees) {
+    if (!m_mapLoaded || viewpointIndex >= m_mapData.viewpoints.size()) {
+        VLT_LOG_ERROR("Cannot capture diagnostic '%s': viewpoint %zu is "
+                      "unavailable.",
+                      name.c_str(), viewpointIndex + 1);
+        return;
+    }
+    if (m_captureAllActive || m_captureSinglePending) {
+        VLT_LOG_WARN("A screenshot capture is already in progress.");
+        return;
+    }
+
+    m_debugModeBeforeCapture = m_debugMode;
+    m_shadowsEnabledBeforeCapture = m_shadowsEnabled;
+    m_debugMode = debugMode;
+    m_restoreDebugModeAfterCapture = true;
+    if (azimuthDegrees) {
+        m_sunAzimuthDegrees = *azimuthDegrees;
+        m_sunElevationDegrees = 35.0f;
+        m_shadowMapDirty = true;
+    }
+    if (debugMode == 1 || debugMode == 3) {
+        m_shadowsEnabled = true;
+        m_shadowMapDirty = true;
+    }
+    setCameraViewpoint(m_camera, m_mapData.viewpoints[viewpointIndex]);
+    resetFpsSampler();
+    captureCurrentView(name);
+    if (!m_captureSinglePending) {
+        m_debugMode = m_debugModeBeforeCapture;
+        m_shadowsEnabled = m_shadowsEnabledBeforeCapture;
+        m_restoreDebugModeAfterCapture = false;
+    }
+}
+
+void MapScene::captureShadowFactorDebug(std::size_t viewpointIndex,
+                                        const std::string& name) {
+    captureDiagnosticView(3, viewpointIndex, name);
+}
+
+glm::vec3 MapScene::sunDirection() const {
+    const float azimuth = glm::radians(m_sunAzimuthDegrees);
+    const float elevation = glm::radians(m_sunElevationDegrees);
+    return glm::normalize(glm::vec3(
+        std::sin(azimuth) * std::cos(elevation), std::sin(elevation),
+        std::cos(azimuth) * std::cos(elevation)));
+}
+
+void MapScene::logShadowConfiguration() const {
+    if (m_shadowMap == nullptr) {
+        return;
+    }
+    const float diameter = 2.0f * m_shadowRegionRadius;
+    const float texelCentimeters =
+        m_shadowMap->texelWorldSize(m_shadowRegionRadius) * 100.0f;
+    VLT_LOG_INFO(
+        "Shadow sphere: center=(%.1f, %.1f, %.1f), radius=%.1f m, "
+        "coverage=%.1f x %.1f m, map=%dx%d, world texel=%.2f cm.",
+        kShadowRegionCenter.x, kShadowRegionCenter.y, kShadowRegionCenter.z,
+        m_shadowRegionRadius, diameter, diameter, m_shadowMap->resolution(),
+        m_shadowMap->resolution(), texelCentimeters);
 }
 
 bool MapScene::ensureCaptureFramebuffer() {
@@ -574,6 +906,11 @@ void MapScene::capturePendingFrame(float restoreAspectRatio) {
         m_captureAllActive = false;
         m_captureSinglePending = false;
         m_captureFramePending = false;
+        if (m_restoreDebugModeAfterCapture) {
+            m_debugMode = m_debugModeBeforeCapture;
+            m_shadowsEnabled = m_shadowsEnabledBeforeCapture;
+            m_restoreDebugModeAfterCapture = false;
+        }
         return;
     }
 
@@ -621,6 +958,11 @@ void MapScene::capturePendingFrame(float restoreAspectRatio) {
         m_captureAllActive = false;
         m_captureSinglePending = false;
         m_captureFramePending = false;
+        if (m_restoreDebugModeAfterCapture) {
+            m_debugMode = m_debugModeBeforeCapture;
+            m_shadowsEnabled = m_shadowsEnabledBeforeCapture;
+            m_restoreDebugModeAfterCapture = false;
+        }
         return;
     }
     VLT_LOG_INFO("Saved screenshot '%s' (%dx%d).", filename.c_str(),
@@ -629,12 +971,23 @@ void MapScene::capturePendingFrame(float restoreAspectRatio) {
     m_captureFramePending = false;
     if (m_captureAllActive) {
         ++m_captureViewIndex;
-        if (m_captureViewIndex >= 4) {
+        if (m_captureViewIndex >= m_captureViewCount) {
             m_captureAllActive = false;
-            VLT_LOG_INFO("Four-view screenshot capture complete.");
+            VLT_LOG_INFO("%zu-view screenshot capture complete.",
+                         m_captureViewCount);
+            if (m_restoreDebugModeAfterCapture) {
+                m_debugMode = m_debugModeBeforeCapture;
+                m_shadowsEnabled = m_shadowsEnabledBeforeCapture;
+                m_restoreDebugModeAfterCapture = false;
+            }
         }
     } else {
         m_captureSinglePending = false;
+    }
+    if (!m_captureAllActive && m_restoreDebugModeAfterCapture) {
+        m_debugMode = m_debugModeBeforeCapture;
+        m_shadowsEnabled = m_shadowsEnabledBeforeCapture;
+        m_restoreDebugModeAfterCapture = false;
     }
 }
 
@@ -673,8 +1026,8 @@ void MapScene::renderUI() {
     }
     ImGui::Separator();
 
-    ImGui::Text("FPS: %.1f  |  Frame time: %.2f ms", m_fps,
-                m_frameTimeMilliseconds);
+    ImGui::Text("FPS trung bình 3 giây: %.1f | Frame time: %.2f ms",
+                m_fps, m_frameTimeMilliseconds);
     ImGui::Text("Tổng tam giác: %zu",
                 m_model != nullptr ? m_model->triangleCount() : 0);
     if (m_model != nullptr) {
@@ -683,10 +1036,184 @@ void MapScene::renderUI() {
                         nodeCount.second);
         }
     }
+    if (ImGui::CollapsingHeader("Hiệu ứng", ImGuiTreeNodeFlags_DefaultOpen)) {
+        bool performanceSettingsChanged = false;
+        performanceSettingsChanged |=
+            ImGui::Checkbox("Bóng đổ", &m_shadowsEnabled);
+        performanceSettingsChanged |=
+            ImGui::Checkbox("Sương mù", &m_fogEnabled);
+        ImGui::SameLine();
+        performanceSettingsChanged |=
+            ImGui::Checkbox("Tone mapping ACES", &m_toneMappingEnabled);
+        ImGui::SameLine();
+        performanceSettingsChanged |=
+            ImGui::Checkbox("Bầu trời", &m_skyEnabled);
+
+        ImGui::Text("Chế độ debug:");
+        performanceSettingsChanged |=
+            ImGui::RadioButton("Bình thường", &m_debugMode, 0);
+        performanceSettingsChanged |=
+            ImGui::RadioButton("Nắng trực tiếp x shadow factor", &m_debugMode,
+                               1);
+        performanceSettingsChanged |=
+            ImGui::RadioButton("Chỉ ambient", &m_debugMode, 2);
+        performanceSettingsChanged |=
+            ImGui::RadioButton("Shadow factor trắng/đen", &m_debugMode, 3);
+        performanceSettingsChanged |=
+            ImGui::RadioButton("Độ sâu shadow map", &m_debugMode, 4);
+
+        const bool sunAzimuthChanged =
+            ImGui::SliderFloat("Góc phương vị mặt trời", &m_sunAzimuthDegrees,
+                               0.0f, 360.0f, "%.0f°");
+        const bool sunElevationChanged =
+            ImGui::SliderFloat("Góc cao mặt trời", &m_sunElevationDegrees,
+                               5.0f, 85.0f, "%.0f°");
+        if (sunAzimuthChanged || sunElevationChanged) {
+            m_shadowMapDirty = true;
+            performanceSettingsChanged = true;
+        }
+        performanceSettingsChanged |=
+            ImGui::SliderFloat("Cường độ mặt trời", &m_sunIntensity, 0.0f,
+                               4.0f, "%.2f");
+        performanceSettingsChanged |=
+            ImGui::SliderFloat("Bias bóng", &m_shadowBias, 0.1f, 3.0f,
+                               "%.2f");
+        performanceSettingsChanged |=
+            ImGui::SliderFloat("Mật độ sương", &m_fogDensity, 0.0f, 0.02f,
+                               "%.4f");
+        performanceSettingsChanged |=
+            ImGui::SliderFloat("Exposure (EV)", &m_exposure, -2.0f, 2.0f,
+                               "%.2f");
+        const bool shadowRadiusChanged =
+            ImGui::SliderFloat("Bán kính vùng bóng (m)", &m_shadowRegionRadius,
+                               35.0f, 60.0f, "%.1f");
+        if (shadowRadiusChanged) {
+            m_shadowMapDirty = true;
+            performanceSettingsChanged = true;
+        }
+
+        int pcfSelection = m_pcfRadius == 2 ? 1 : 0;
+        const char* pcfOptions[] = {"PCF 3x3", "PCF 5x5"};
+        if (ImGui::Combo("Lọc bóng", &pcfSelection, pcfOptions, 2)) {
+            m_pcfRadius = pcfSelection == 1 ? 2 : 1;
+            performanceSettingsChanged = true;
+        }
+
+        int resolutionSelection =
+            m_shadowMap != nullptr && m_shadowMap->resolution() == 4096 ? 1
+                                                                         : 0;
+        const char* resolutionOptions[] = {"2048x2048", "4096x4096"};
+        if (ImGui::Combo("Độ phân giải shadow map", &resolutionSelection,
+                         resolutionOptions, 2) &&
+            m_shadowMap != nullptr) {
+            const int requestedResolution =
+                resolutionSelection == 1 ? 4096 : 2048;
+            if (m_shadowMap->setResolution(requestedResolution)) {
+                m_shadowMapDirty = true;
+                logShadowConfiguration();
+                performanceSettingsChanged = true;
+            } else {
+                VLT_LOG_ERROR("Could not switch shadow map to %dx%d.",
+                              requestedResolution, requestedResolution);
+            }
+        }
+        if (m_shadowMap != nullptr) {
+            ImGui::Text("Vùng phủ: đường kính %.0f m | texel %.2f cm",
+                        2.0f * m_shadowRegionRadius,
+                        m_shadowMap->texelWorldSize(m_shadowRegionRadius) *
+                            100.0f);
+        }
+        if (performanceSettingsChanged) {
+            resetFpsSampler();
+        }
+    }
+
+    auto applyPerformancePreset = [this](bool baseline) {
+        m_debugMode = 0;
+        if (baseline) {
+            m_shadowsEnabled = false;
+            m_skyEnabled = false;
+            m_fogEnabled = false;
+        } else {
+            m_shadowsEnabled = true;
+            m_skyEnabled = true;
+            m_fogEnabled = true;
+            m_sunAzimuthDegrees = 0.0f;
+            m_sunElevationDegrees = 35.0f;
+            m_sunIntensity = 1.5f;
+            m_shadowBias = 1.0f;
+            m_pcfRadius = 1;
+            m_shadowRegionRadius = 45.0f;
+            if (m_shadowMap != nullptr &&
+                m_shadowMap->resolution() != 2048 &&
+                !m_shadowMap->setResolution(2048)) {
+                VLT_LOG_ERROR("Could not switch shadow map to 2048x2048.");
+            }
+            m_shadowMapDirty = true;
+            logShadowConfiguration();
+        }
+        resetFpsSampler();
+    };
+    if (ImGui::Button("FPS baseline (F1)")) {
+        applyPerformancePreset(true);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("FPS đầy đủ 2048 (F2)")) {
+        applyPerformancePreset(false);
+    }
+    ImGui::TextDisabled("Đổi góc/chế độ sẽ bắt đầu lại phép đo 3 giây.");
+
     if (ImGui::Button("Chụp 4 góc chuẩn (F11)")) {
         captureAllViews("baseline");
     }
-    ImGui::TextDisabled("F12: chụp góc hiện tại; ảnh bỏ qua ImGui.");
+    ImGui::SameLine();
+    if (ImGui::Button("Chụp view1..5 (0)")) {
+        const std::size_t available = m_mapData.viewpoints.size();
+        captureAllViews("phase2", available < 5 ? available : 5);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Chụp view 5 - reference (P)")) {
+        captureDiagnosticView(0, 4, "phase2_before_view5");
+    }
+    if (ImGui::CollapsingHeader("Đo FPS và chẩn đoán GĐ 1b",
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Button("Chụp view1..4 (F10)")) {
+            captureAllViews("phase1b");
+        }
+        if (ImGui::Button("Góc 1: direct x shadow, az 0° (F4)")) {
+            captureDiagnosticView(
+                1, 0, "phase1b_direct_shadow_az0_view1", 0.0f);
+        }
+        if (ImGui::Button("Góc 1: direct x shadow, az 90° (F5)")) {
+            captureDiagnosticView(
+                1, 0, "phase1b_direct_shadow_az90_view1", 90.0f);
+        }
+        if (ImGui::Button("Góc 1: direct x shadow, az 270° (F6)")) {
+            captureDiagnosticView(
+                1, 0, "phase1b_direct_shadow_az270_view1", 270.0f);
+        }
+        if (ImGui::Button("Ambient-only, góc 1 (G)")) {
+            captureDiagnosticView(2, 0, "phase1b_ambient_view1");
+        }
+        if (ImGui::Button("Shadow factor, góc 2 (F7)")) {
+            captureShadowFactorDebug(1, "phase1b_shadow_factor_view2");
+        }
+        if (ImGui::Button("Shadow factor, góc 3 (H)")) {
+            captureShadowFactorDebug(2, "phase1b_shadow_factor_view3");
+        }
+        if (ImGui::Button("Shadow depth, góc 2 (J)")) {
+            captureDiagnosticView(4, 1, "phase1b_shadow_depth_view2");
+        }
+        if (ImGui::Button("Góc 1, nắng thấp 15° (F9)")) {
+            captureSunElevation(15.0f, "phase1_view1_low");
+        }
+        if (ImGui::Button("Góc 1, nắng cao 60° (F8)")) {
+            captureSunElevation(60.0f, "phase1_view1_high");
+        }
+    }
+    ImGui::TextDisabled(
+        "F12: chụp góc hiện tại. F1/F2: preset FPS; F3: đổi shadow map; "
+        "F4-F6: thử nắng góc 1; G/H/J: ambient/factor/depth.");
     ImGui::Separator();
 
     m_uiMovement = drawMovementControls(m_moveSpeed);
@@ -702,6 +1229,7 @@ void MapScene::renderUI() {
             if (ImGui::Button(viewpoint.nameVi.c_str(),
                               ImVec2(ImGui::GetContentRegionAvail().x, 30.0f))) {
                 setCameraViewpoint(m_camera, viewpoint);
+                resetFpsSampler();
             }
             ImGui::PopID();
         }

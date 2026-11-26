@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -18,6 +19,7 @@ class Input;
 class HotspotRenderer;
 class ImGuiLayer;
 class Model;
+class DirectionalShadowMap;
 class SceneManager;
 class ShaderProgram;
 
@@ -40,12 +42,27 @@ public:
 
 private:
     void pickFromCursor(const Input& input);
-    void captureAllViews(const std::string& prefix);
+    void captureAllViews(const std::string& prefix, std::size_t viewCount = 4);
     void captureCurrentView(const std::string& name);
+    void captureSunTrial(float azimuthDegrees, const std::string& name);
+    void captureSunElevation(float elevationDegrees, const std::string& name);
+    void captureDiagnosticView(int debugMode, std::size_t viewpointIndex,
+                               const std::string& name,
+                               std::optional<float> azimuthDegrees =
+                                   std::nullopt);
+    void captureShadowFactorDebug(std::size_t viewpointIndex,
+                                  const std::string& name);
     void capturePendingFrame(float restoreAspectRatio);
     bool ensureCaptureFramebuffer();
     void destroyCaptureFramebuffer();
+    void renderShadowPass(const glm::vec3& directionToLight);
+    void renderSkyPass(const glm::mat4& inverseViewProjection,
+                       const glm::vec3& directionToLight);
+    void renderShadowDepthDebug();
     void renderSceneContents();
+    glm::vec3 sunDirection() const;
+    void logShadowConfiguration() const;
+    void resetFpsSampler();
     bool saveCapture(const std::string& filename,
                      const std::vector<std::uint8_t>& pixels) const;
 
@@ -57,10 +74,37 @@ private:
     MapData m_mapData;
 
     std::unique_ptr<ShaderProgram> m_shader;
+    std::unique_ptr<ShaderProgram> m_depthShader;
+    std::unique_ptr<ShaderProgram> m_skyShader;
+    std::unique_ptr<ShaderProgram> m_shadowDepthDebugShader;
     std::unique_ptr<Model> m_model;
+    std::unique_ptr<DirectionalShadowMap> m_shadowMap;
     std::unique_ptr<HotspotRenderer> m_hotspotRenderer;
     std::unique_ptr<ImGuiLayer> m_ui;
     Camera m_camera;
+    glm::mat4 m_lightSpaceMatrix{1.0f};
+    unsigned int m_skyVertexArray = 0;
+    bool m_shadowMapDirty = true;
+    float m_shadowRegionRadius = 45.0f;
+    float m_renderedShadowAzimuthDegrees = 0.0f;
+    float m_renderedShadowElevationDegrees = 0.0f;
+    float m_renderedShadowRegionRadius = 0.0f;
+    int m_renderedShadowResolution = 0;
+    bool m_shadowsEnabled = true;
+    bool m_fogEnabled = true;
+    bool m_toneMappingEnabled = true;
+    bool m_skyEnabled = true;
+    int m_debugMode = 0;
+    bool m_restoreDebugModeAfterCapture = false;
+    int m_debugModeBeforeCapture = 0;
+    bool m_shadowsEnabledBeforeCapture = true;
+    int m_pcfRadius = 1;
+    float m_sunAzimuthDegrees = 0.0f;
+    float m_sunElevationDegrees = 35.0f;
+    float m_sunIntensity = 1.5f;
+    float m_shadowBias = 1.0f;
+    float m_fogDensity = 0.0025f;
+    float m_exposure = 0.0f;
     float m_moveSpeed = 36.0f;
     glm::vec3 m_uiMovement{0.0f};
     std::optional<std::size_t> m_selectedPartIndex;
@@ -72,10 +116,13 @@ private:
     bool m_captureSinglePending = false;
     bool m_captureFramePending = false;
     std::size_t m_captureViewIndex = 0;
+    std::size_t m_captureViewCount = 4;
     std::string m_capturePrefix;
     std::string m_captureSingleName;
     double m_frameTimeMilliseconds = 0.0;
     double m_fps = 0.0;
+    std::chrono::steady_clock::time_point m_fpsSampleStart{};
+    std::size_t m_fpsSampleFrameCount = 0;
 };
 
 }  // namespace vlt

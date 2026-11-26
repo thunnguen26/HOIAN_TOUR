@@ -7,7 +7,7 @@ namespace {
 constexpr double kMaxDeltaSeconds = 0.25;
 }  // namespace
 
-Time::Time() : m_lastTick(Clock::now()) {}
+Time::Time() : m_lastTick(Clock::now()), m_fpsSampleStart(m_lastTick) {}
 
 void Time::tick() {
     const Clock::time_point now = Clock::now();
@@ -18,11 +18,12 @@ void Time::tick() {
     m_deltaSeconds = rawDelta > kMaxDeltaSeconds ? kMaxDeltaSeconds : rawDelta;
     m_elapsedSeconds += m_deltaSeconds;
 
-    m_fpsAccumulator += rawDelta;
     ++m_fpsFrameCount;
-    if (m_fpsAccumulator >= 0.5) {
-        m_fps = static_cast<double>(m_fpsFrameCount) / m_fpsAccumulator;
-        m_fpsAccumulator = 0.0;
+    const double sampleDuration =
+        std::chrono::duration<double>(now - m_fpsSampleStart).count();
+    if (sampleDuration >= 3.0) {
+        m_fps = static_cast<double>(m_fpsFrameCount) / sampleDuration;
+        m_fpsSampleStart = now;
         m_fpsFrameCount = 0;
     }
 }

@@ -35,6 +35,9 @@ public:
               const glm::vec3& cameraPosition,
               const glm::vec3& lightDirection,
               const std::string& highlightedNode = {}) const;
+    void drawDepth(const ShaderProgram& shader,
+                   const glm::mat4& lightSpaceMatrix,
+                   const std::string& excludedNode) const;
     std::optional<ModelHit> pick(const Ray& ray) const;
     std::size_t triangleCount() const;
     std::vector<std::pair<std::string, std::size_t>>

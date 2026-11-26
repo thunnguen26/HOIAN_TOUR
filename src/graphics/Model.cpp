@@ -83,6 +83,12 @@ public:
         glDrawElements(GL_TRIANGLES, m_indexCount, GL_UNSIGNED_INT, nullptr);
     }
 
+    void drawDepth(const ShaderProgram& shader) const {
+        shader.setMat4("uModel", m_nodeTransform);
+        glBindVertexArray(m_vao);
+        glDrawElements(GL_TRIANGLES, m_indexCount, GL_UNSIGNED_INT, nullptr);
+    }
+
     std::optional<float> pick(const Ray& ray) const {
         return intersectRayAabb(ray, m_worldBoundsMin, m_worldBoundsMax);
     }
@@ -147,6 +153,19 @@ void Model::draw(const ShaderProgram& shader,
     shader.setVec3("uCameraPosition", cameraPosition);
     for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
         mesh->draw(shader, viewProjection, lightDirection, highlightedNode);
+    }
+    glBindVertexArray(0);
+}
+
+void Model::drawDepth(const ShaderProgram& shader,
+                      const glm::mat4& lightSpaceMatrix,
+                      const std::string& excludedNode) const {
+    shader.use();
+    shader.setMat4("uLightSpaceMatrix", lightSpaceMatrix);
+    for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
+        if (mesh->nodeName() != excludedNode) {
+            mesh->drawDepth(shader);
+        }
     }
     glBindVertexArray(0);
 }
