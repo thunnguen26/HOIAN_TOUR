@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "graphics/Camera.h"
 #include "scenes/IScene.h"
@@ -38,6 +40,14 @@ public:
 
 private:
     void pickFromCursor(const Input& input);
+    void captureAllViews(const std::string& prefix);
+    void captureCurrentView(const std::string& name);
+    void capturePendingFrame(float restoreAspectRatio);
+    bool ensureCaptureFramebuffer();
+    void destroyCaptureFramebuffer();
+    void renderSceneContents();
+    bool saveCapture(const std::string& filename,
+                     const std::vector<std::uint8_t>& pixels) const;
 
     SceneManager& m_sceneManager;
     std::string m_mapId;
@@ -55,6 +65,17 @@ private:
     glm::vec3 m_uiMovement{0.0f};
     std::optional<std::size_t> m_selectedPartIndex;
     std::optional<std::size_t> m_selectedHotspotIndex;
+    unsigned int m_captureFramebuffer = 0;
+    unsigned int m_captureColorTexture = 0;
+    unsigned int m_captureDepthBuffer = 0;
+    bool m_captureAllActive = false;
+    bool m_captureSinglePending = false;
+    bool m_captureFramePending = false;
+    std::size_t m_captureViewIndex = 0;
+    std::string m_capturePrefix;
+    std::string m_captureSingleName;
+    double m_frameTimeMilliseconds = 0.0;
+    double m_fps = 0.0;
 };
 
 }  // namespace vlt

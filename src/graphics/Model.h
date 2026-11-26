@@ -2,8 +2,10 @@
 
 #include <glm/glm.hpp>
 
+#include <cstddef>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -34,6 +36,9 @@ public:
               const glm::vec3& lightDirection,
               const std::string& highlightedNode = {}) const;
     std::optional<ModelHit> pick(const Ray& ray) const;
+    std::size_t triangleCount() const;
+    std::vector<std::pair<std::string, std::size_t>>
+    triangleCountsByNode() const;
 
 private:
     class Mesh;

@@ -1,5 +1,6 @@
 #include "graphics/Model.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
@@ -87,6 +88,9 @@ public:
     }
 
     const std::string& nodeName() const { return m_nodeName; }
+    std::size_t triangleCount() const {
+        return static_cast<std::size_t>(m_indexCount) / 3;
+    }
 
 private:
     void calculateWorldBounds(const std::vector<float>& vertices) {
@@ -156,6 +160,30 @@ std::optional<ModelHit> Model::pick(const Ray& ray) const {
         }
     }
     return nearest;
+}
+
+std::size_t Model::triangleCount() const {
+    std::size_t total = 0;
+    for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
+        total += mesh->triangleCount();
+    }
+    return total;
+}
+
+std::vector<std::pair<std::string, std::size_t>>
+Model::triangleCountsByNode() const {
+    std::vector<std::pair<std::string, std::size_t>> counts;
+    for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
+        const auto found = std::find_if(
+            counts.begin(), counts.end(),
+            [&mesh](const auto& entry) { return entry.first == mesh->nodeName(); });
+        if (found == counts.end()) {
+            counts.emplace_back(mesh->nodeName(), mesh->triangleCount());
+        } else {
+            found->second += mesh->triangleCount();
+        }
+    }
+    return counts;
 }
 
 }  // namespace vlt

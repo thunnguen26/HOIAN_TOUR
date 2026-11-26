@@ -3,7 +3,10 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -16,6 +19,7 @@
 #include "core/SceneManager.h"
 #include "graphics/GL.h"
 #include "graphics/HotspotRenderer.h"
+#include "graphics/ImageWriter.h"
 #include "graphics/Model.h"
 #include "graphics/ModelAsset.h"
 #include "graphics/ShaderProgram.h"
@@ -159,6 +163,8 @@ void main() {
 )";
 
 constexpr float kHotspotPickRadius = 4.0f;
+constexpr int kCaptureWidth = 1600;
+constexpr int kCaptureHeight = 900;
 
 }  // namespace
 
@@ -256,6 +262,7 @@ void MapScene::onLoad() {
 
 void MapScene::onUnload() {
     VLT_LOG_INFO("Closing map '%s'.", m_mapId.c_str());
+    destroyCaptureFramebuffer();
     m_ui.reset();
     m_hotspotRenderer.reset();
     m_model.reset();
@@ -273,6 +280,29 @@ void MapScene::update(double deltaSeconds, const Input& input) {
     }
 
     if (m_mapLoaded) {
+        m_frameTimeMilliseconds = deltaSeconds * 1000.0;
+        m_fps = deltaSeconds > 0.0 ? 1.0 / deltaSeconds : 0.0;
+
+        if (input.wasKeyPressed(GLFW_KEY_F11)) {
+            captureAllViews("baseline");
+        } else if (input.wasKeyPressed(GLFW_KEY_F12)) {
+            captureCurrentView("capture");
+        }
+
+        if (m_captureAllActive) {
+            if (m_captureViewIndex < 4 &&
+                m_captureViewIndex < m_mapData.viewpoints.size()) {
+                setCameraViewpoint(m_camera,
+                                   m_mapData.viewpoints[m_captureViewIndex]);
+                m_captureFramePending = true;
+            }
+            return;
+        }
+        if (m_captureSinglePending) {
+            m_captureFramePending = true;
+            return;
+        }
+
         const bool captureMouse =
             m_ui != nullptr && m_ui->wantsMouseCapture();
         m_camera.update(input, deltaSeconds, !captureMouse);
@@ -377,6 +407,17 @@ void MapScene::render() {
                                 static_cast<float>(viewport[3]));
     }
 
+    const float restoreAspectRatio =
+        viewport[2] > 0 && viewport[3] > 0
+            ? static_cast<float>(viewport[2]) / static_cast<float>(viewport[3])
+            : 16.0f / 9.0f;
+    if (m_captureFramePending) {
+        capturePendingFrame(restoreAspectRatio);
+    }
+    renderSceneContents();
+}
+
+void MapScene::renderSceneContents() {
     if (!m_mapLoaded) {
         glClearColor(0.35f, 0.05f, 0.05f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -407,6 +448,207 @@ void MapScene::render() {
     }
 }
 
+void MapScene::captureAllViews(const std::string& prefix) {
+    if (!m_mapLoaded || m_mapData.viewpoints.size() < 4) {
+        VLT_LOG_ERROR(
+            "Cannot capture four viewpoints: map is not loaded or has fewer "
+            "than four views.");
+        return;
+    }
+    if (m_captureAllActive || m_captureSinglePending) {
+        VLT_LOG_WARN("A screenshot capture is already in progress.");
+        return;
+    }
+
+    std::error_code error;
+    const std::filesystem::path outputDirectory =
+        m_assetRoot.parent_path() / "docs" / "progress";
+    std::filesystem::create_directories(outputDirectory, error);
+    if (error) {
+        VLT_LOG_ERROR("Cannot create screenshot directory '%s': %s",
+                      outputDirectory.string().c_str(), error.message().c_str());
+        return;
+    }
+
+    m_capturePrefix = prefix;
+    m_captureViewIndex = 0;
+    m_captureAllActive = true;
+    VLT_LOG_INFO("Capturing four views at %dx%d (fixed 16:9).",
+                 kCaptureWidth, kCaptureHeight);
+}
+
+void MapScene::captureCurrentView(const std::string& name) {
+    if (!m_mapLoaded) {
+        return;
+    }
+    if (m_captureAllActive || m_captureSinglePending) {
+        VLT_LOG_WARN("A screenshot capture is already in progress.");
+        return;
+    }
+
+    std::error_code error;
+    const std::filesystem::path outputDirectory =
+        m_assetRoot.parent_path() / "docs" / "progress";
+    std::filesystem::create_directories(outputDirectory, error);
+    if (error) {
+        VLT_LOG_ERROR("Cannot create screenshot directory '%s': %s",
+                      outputDirectory.string().c_str(), error.message().c_str());
+        return;
+    }
+
+    m_captureSingleName = name;
+    m_captureSinglePending = true;
+    VLT_LOG_INFO("Capturing current view at %dx%d (fixed 16:9).",
+                 kCaptureWidth, kCaptureHeight);
+}
+
+bool MapScene::ensureCaptureFramebuffer() {
+    if (m_captureFramebuffer != 0) {
+        return true;
+    }
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    GLint previousTexture = 0;
+    GLint previousRenderbuffer = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer);
+
+    glGenFramebuffers(1, &m_captureFramebuffer);
+    glGenTextures(1, &m_captureColorTexture);
+    glGenRenderbuffers(1, &m_captureDepthBuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_captureFramebuffer);
+
+    glBindTexture(GL_TEXTURE_2D, m_captureColorTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kCaptureWidth, kCaptureHeight, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           m_captureColorTexture, 0);
+
+    glBindRenderbuffer(GL_RENDERBUFFER, m_captureDepthBuffer);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kCaptureWidth,
+                          kCaptureHeight);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                              GL_RENDERBUFFER, m_captureDepthBuffer);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
+                      static_cast<GLuint>(previousDrawFramebuffer));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,
+                      static_cast<GLuint>(previousReadFramebuffer));
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+    glBindRenderbuffer(GL_RENDERBUFFER,
+                       static_cast<GLuint>(previousRenderbuffer));
+
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        VLT_LOG_ERROR("Screenshot framebuffer is incomplete (0x%x).",
+                      static_cast<unsigned int>(status));
+        destroyCaptureFramebuffer();
+        return false;
+    }
+    return true;
+}
+
+void MapScene::destroyCaptureFramebuffer() {
+    if (m_captureDepthBuffer != 0) {
+        glDeleteRenderbuffers(1, &m_captureDepthBuffer);
+        m_captureDepthBuffer = 0;
+    }
+    if (m_captureColorTexture != 0) {
+        glDeleteTextures(1, &m_captureColorTexture);
+        m_captureColorTexture = 0;
+    }
+    if (m_captureFramebuffer != 0) {
+        glDeleteFramebuffers(1, &m_captureFramebuffer);
+        m_captureFramebuffer = 0;
+    }
+}
+
+void MapScene::capturePendingFrame(float restoreAspectRatio) {
+    if (!ensureCaptureFramebuffer()) {
+        m_captureAllActive = false;
+        m_captureSinglePending = false;
+        m_captureFramePending = false;
+        return;
+    }
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    GLint previousViewport[4] = {0, 0, 0, 0};
+    GLint previousPackAlignment = 4;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
+    glGetIntegerv(GL_VIEWPORT, previousViewport);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &previousPackAlignment);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, m_captureFramebuffer);
+    glViewport(0, 0, kCaptureWidth, kCaptureHeight);
+    m_camera.setAspectRatio(static_cast<float>(kCaptureWidth) /
+                            static_cast<float>(kCaptureHeight));
+    renderSceneContents();
+
+    std::vector<std::uint8_t> pixels(
+        static_cast<std::size_t>(kCaptureWidth) *
+        static_cast<std::size_t>(kCaptureHeight) * 4);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, kCaptureWidth, kCaptureHeight, GL_RGBA,
+                 GL_UNSIGNED_BYTE, pixels.data());
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
+                      static_cast<GLuint>(previousDrawFramebuffer));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,
+                      static_cast<GLuint>(previousReadFramebuffer));
+    glViewport(previousViewport[0], previousViewport[1], previousViewport[2],
+               previousViewport[3]);
+    glPixelStorei(GL_PACK_ALIGNMENT, previousPackAlignment);
+    m_camera.setAspectRatio(restoreAspectRatio);
+
+    std::string filename;
+    if (m_captureAllActive) {
+        filename = m_capturePrefix + "_view" +
+                   std::to_string(m_captureViewIndex + 1) + ".png";
+    } else {
+        filename = m_captureSingleName + ".png";
+    }
+    if (!saveCapture(filename, pixels)) {
+        VLT_LOG_ERROR("Failed to write screenshot '%s'.", filename.c_str());
+        m_captureAllActive = false;
+        m_captureSinglePending = false;
+        m_captureFramePending = false;
+        return;
+    }
+    VLT_LOG_INFO("Saved screenshot '%s' (%dx%d).", filename.c_str(),
+                 kCaptureWidth, kCaptureHeight);
+
+    m_captureFramePending = false;
+    if (m_captureAllActive) {
+        ++m_captureViewIndex;
+        if (m_captureViewIndex >= 4) {
+            m_captureAllActive = false;
+            VLT_LOG_INFO("Four-view screenshot capture complete.");
+        }
+    } else {
+        m_captureSinglePending = false;
+    }
+}
+
+bool MapScene::saveCapture(
+    const std::string& filename,
+    const std::vector<std::uint8_t>& pixels) const {
+    const std::filesystem::path path =
+        m_assetRoot.parent_path() / "docs" / "progress" / filename;
+    if (!writePng(path, kCaptureWidth, kCaptureHeight, pixels)) {
+        return false;
+    }
+    return true;
+}
+
 void MapScene::renderUI() {
     if (!m_mapLoaded || m_ui == nullptr) {
         return;
@@ -429,6 +671,22 @@ void MapScene::renderUI() {
     if (!m_mapData.metadata.description.empty()) {
         ImGui::TextWrapped("%s", m_mapData.metadata.description.c_str());
     }
+    ImGui::Separator();
+
+    ImGui::Text("FPS: %.1f  |  Frame time: %.2f ms", m_fps,
+                m_frameTimeMilliseconds);
+    ImGui::Text("Tổng tam giác: %zu",
+                m_model != nullptr ? m_model->triangleCount() : 0);
+    if (m_model != nullptr) {
+        for (const auto& nodeCount : m_model->triangleCountsByNode()) {
+            ImGui::Text("%s: %zu tam giác", nodeCount.first.c_str(),
+                        nodeCount.second);
+        }
+    }
+    if (ImGui::Button("Chụp 4 góc chuẩn (F11)")) {
+        captureAllViews("baseline");
+    }
+    ImGui::TextDisabled("F12: chụp góc hiện tại; ảnh bỏ qua ImGui.");
     ImGui::Separator();
 
     m_uiMovement = drawMovementControls(m_moveSpeed);

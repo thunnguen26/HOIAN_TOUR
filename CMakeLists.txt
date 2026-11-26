@@ -158,6 +158,7 @@ set(VLT_SOURCES
     src/core/Window.cpp
     src/graphics/Camera.cpp
     src/graphics/HotspotRenderer.cpp
+    src/graphics/ImageWriter.cpp
     src/graphics/Model.cpp
     src/graphics/ShaderProgram.cpp
     src/graphics/TestCube.cpp
@@ -170,6 +171,7 @@ add_executable(vlt ${VLT_SOURCES})
 
 target_include_directories(vlt PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/external/stb"
     "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vlt PRIVATE
     glfw glad glm::glm vlt_world vlt_model_assets vlt_imgui)
