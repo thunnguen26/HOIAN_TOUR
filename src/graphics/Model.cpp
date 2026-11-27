@@ -89,6 +89,7 @@ public:
         shader.setFloat("uArchStain", materials.archStain);
         shader.setFloat("uBumpStrength", materials.bumpStrength);
         shader.setFloat("uRubbleContrast", materials.rubbleContrast);
+        shader.setInt("uMaterialQuality", materials.quality);
         glBindVertexArray(m_vao);
         glDrawElements(GL_TRIANGLES, m_indexCount, GL_UNSIGNED_INT, nullptr);
     }

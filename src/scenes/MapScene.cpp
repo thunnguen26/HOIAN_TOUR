@@ -216,8 +216,11 @@ void MapScene::update(double deltaSeconds, const Input& input) {
                     sampleDuration;
             m_fpsSampleStart = now;
             m_fpsSampleFrameCount = 0;
-            VLT_LOG_INFO("FPS sample: %.1f fps | %.2f ms/frame (3 s window).",
-                         m_fps, m_frameTimeMilliseconds);
+            VLT_LOG_INFO(
+                "FPS sample: %.1f fps | %.2f ms/frame (3 s window, vật liệu "
+                "%s).",
+                m_fps, m_frameTimeMilliseconds,
+                m_materialQuality == 0 ? "Thấp" : "Cao");
         }
 
         if (input.wasKeyPressed(GLFW_KEY_F11)) {
@@ -296,6 +299,11 @@ void MapScene::update(double deltaSeconds, const Input& input) {
             captureDiagnosticView(4, 1, "phase1b_shadow_depth_view2");
         } else if (input.wasKeyPressed(GLFW_KEY_M)) {
             captureMaterialComparison();
+        } else if (input.wasKeyPressed(GLFW_KEY_K)) {
+            m_materialQuality = m_materialQuality == 0 ? 1 : 0;
+            resetFpsSampler();
+            VLT_LOG_INFO("Chất lượng vật liệu: %s (phím K).",
+                         m_materialQuality == 0 ? "Thấp" : "Cao");
         }
 
         // Bon anh doi chieu bat/tat vat lieu o cung camera (view 1 va view 5).
@@ -630,6 +638,7 @@ void MapScene::renderSceneContents() {
         materials.archStain = m_archStain;
         materials.bumpStrength = m_bumpStrength;
         materials.rubbleContrast = m_rubbleContrast;
+        materials.quality = m_materialQuality;
         m_model->draw(*m_shader, viewProjection, m_camera.position(),
                       lightDirection, highlightedNode, materials);
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
@@ -1085,6 +1094,10 @@ void MapScene::renderUI() {
     }
     if (ImGui::CollapsingHeader("Hiệu ứng", ImGuiTreeNodeFlags_DefaultOpen)) {
         bool performanceSettingsChanged = false;
+        const char* qualityLabels[] = {"Thấp", "Cao"};
+        performanceSettingsChanged |=
+            ImGui::Combo("Chất lượng vật liệu", &m_materialQuality,
+                         qualityLabels, 2);
         performanceSettingsChanged |=
             ImGui::Checkbox("Vật liệu procedural", &m_proceduralEnabled);
         if (m_proceduralEnabled) {

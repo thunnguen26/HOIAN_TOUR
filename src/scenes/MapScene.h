@@ -112,6 +112,8 @@ private:
     float m_archStain = 1.0f;
     float m_bumpStrength = 0.06f;
     float m_rubbleContrast = 1.0f;
+    // 0 = Thap, 1 = Cao (mac dinh Cao). Chi doi uniform, khong doi hinh hoc.
+    int m_materialQuality = 1;
     bool m_materialCaptureActive = false;
     int m_materialCaptureStep = 0;
     float m_moveSpeed = 36.0f;

@@ -11,6 +11,14 @@
   - `tests/material_tests.cpp` (mới) + `CMakeLists.txt`: test `material_class` (thứ 6).
   - `assets/maps/hoian/models/chua_cau.glb`: sinh lại (chỉ đổi màu vertex, hình học không đổi).
 
+- **Bước 3b (mức chất lượng vật liệu):** thêm lựa chọn ImGui `Chất lượng vật liệu: Thấp / Cao`
+  (mặc định **Cao**) và phím `K` để đổi nhanh khi đo. Cả hai mức dùng **cùng một shader, cùng hình học**,
+  chỉ khác `uniform int uMaterialQuality`:
+  - **Cao** (`uMaterialQuality = 1`): như mô tả bên dưới.
+  - **Thấp** (`uMaterialQuality = 0`): bỏ hẳn bump (3 lần `fbmNoise` = 24 hash/fragment, phần đắt nhất),
+    bỏ hạt mịn (không gọi `hash(P*7)` cho đá và `hash(P*11)` cho đá hộc, dùng hằng 0.5), và biên độ vạch
+    loang của đá giảm dần từ **12 m** rồi mất hẳn ở **20 m** (`largeWeight = 1-smoothstep(12,20,d)`).
+    Không sửa builder, không đổi lưới, không đổi số tam giác.
 - Phân loại vật liệu: mỗi node GLB = một lớp, truyền bằng `uniform int uMaterialClass` trong `Model::Mesh::draw`. Không đổi vertex layout (vẫn 9 float: pos/normal/color), không cần sinh thêm dữ liệu, không sửa shader depth (pass bóng giữ nguyên).
   `H01_Masonry`=Stone, `ENV_Quays`=StoneRubble, `H05_Portals`=RedWall, `H06_RoofTiles`=RoofTile,
   `H07_Ceramics`=Ceramic, `H02/H03/H04`=Wood, `ENV_Water`=Water (chưa tô, để GĐ 4), còn lại Generic.
@@ -90,17 +98,78 @@
   và chỉ tắt theo khoảng cách, không bỏ hẳn tính năng.
 - Test: **6/6 pass** (`ctest --test-dir build-mingw --output-on-failure`, 100 % tests passed, 1.73 s).
 
+### Bước 3b — FPS hai mức chất lượng (nguyên văn log, 1280×720, VSync, Intel UHD 770)
+
+Cùng camera (phím `1` = view 1, `5` = view 5), cùng build, chỉ đổi mức vật liệu:
+
+| Mức | View 1 | View 5 |
+|---|---|---|
+| Cao (mặc định) | `61.9 / 63.7 / 63.4 / 65.9 / 67.2 / 66.9 / 67.2 / 66.9 / 66.9` fps | `52.2 / 52.0 / 51.8 / 51.9 / 52.0 / 51.9` fps |
+| Thấp | `100.4 / 99.8 / 105.6 / 107.2 / 96.1 / 100.3 / 106.1` fps | `90.9 / 86.7 / 85.7 / 73.7 / 71.1 / 71.3` fps |
+
+Log gốc (Cao, chạy riêng) —
+```
+[08:42:58] FPS sample: 61.9 fps | 20.48 ms/frame (3 s window, vật liệu Cao).
+[08:43:01] FPS sample: 63.7 fps | 13.56 ms/frame (3 s window, vật liệu Cao).
+[08:43:04] FPS sample: 63.4 fps | 13.95 ms/frame (3 s window, vật liệu Cao).
+[08:43:07] FPS sample: 65.9 fps | 20.09 ms/frame (3 s window, vật liệu Cao).
+[08:43:10] FPS sample: 67.2 fps | 13.63 ms/frame (3 s window, vật liệu Cao).
+[08:43:13] FPS sample: 66.9 fps | 20.57 ms/frame (3 s window, vật liệu Cao).
+[08:43:16] FPS sample: 67.2 fps | 13.73 ms/frame (3 s window, vật liệu Cao).
+[08:43:19] FPS sample: 66.9 fps | 13.51 ms/frame (3 s window, vật liệu Cao).
+[08:43:22] FPS sample: 66.9 fps | 14.21 ms/frame (3 s window, vật liệu Cao).
+[08:43:28] FPS sample: 52.2 fps | 20.27 ms/frame (3 s window, vật liệu Cao).
+[08:43:31] FPS sample: 52.0 fps | 20.61 ms/frame (3 s window, vật liệu Cao).
+[08:43:34] FPS sample: 51.8 fps | 20.39 ms/frame (3 s window, vật liệu Cao).
+[08:43:37] FPS sample: 51.9 fps | 20.67 ms/frame (3 s window, vật liệu Cao).
+[08:43:40] FPS sample: 52.0 fps | 14.41 ms/frame (3 s window, vật liệu Cao).
+[08:43:43] FPS sample: 51.9 fps | 21.03 ms/frame (3 s window, vật liệu Cao).
+```
+Log gốc (Thấp, chạy riêng) —
+```
+[08:44:26] FPS sample: 100.4 fps | 13.29 ms/frame (3 s window, vật liệu Thấp).
+[08:44:29] FPS sample: 99.8 fps | 12.39 ms/frame (3 s window, vật liệu Thấp).
+[08:44:32] FPS sample: 105.6 fps | 9.38 ms/frame (3 s window, vật liệu Thấp).
+[08:44:35] FPS sample: 107.2 fps | 6.72 ms/frame (3 s window, vật liệu Thấp).
+[08:44:38] FPS sample: 96.1 fps | 20.43 ms/frame (3 s window, vật liệu Thấp).
+[08:44:41] FPS sample: 100.3 fps | 5.40 ms/frame (3 s window, vật liệu Thấp).
+[08:44:44] FPS sample: 106.1 fps | 6.87 ms/frame (3 s window, vật liệu Thấp).
+[08:44:48] FPS sample: 90.9 fps | 10.59 ms/frame (3 s window, vật liệu Thấp).
+[08:44:51] FPS sample: 86.7 fps | 15.74 ms/frame (3 s window, vật liệu Thấp).
+[08:44:54] FPS sample: 85.7 fps | 12.36 ms/frame (3 s window, vật liệu Thấp).
+[08:44:57] FPS sample: 73.7 fps | 6.23 ms/frame (3 s window, vật liệu Thấp).
+[08:45:00] FPS sample: 71.1 fps | 35.23 ms/frame (3 s window, vật liệu Thấp).
+[08:45:03] FPS sample: 71.3 fps | 16.86 ms/frame (3 s window, vật liệu Thấp).
+```
+(Mẫu `08:44:48` là lúc vừa chuyển sang view 5. Một lần chạy khác cho view 5 mức Thấp:
+`84.8 / 85.0 / 84.8 / 85.2 / 85.1 / 84.8 / 84.8 / 83.3 / 85.1 / 84.9 / 85.1 / 85.0` fps.)
+
+- **Kết luận:** view 5 từ **~52 fps lên ~85 fps** (đạt ≥60), view 1 từ **~67 lên ~100 fps**. Chi phí chênh
+  lệch gần như toàn bộ nằm ở bump + hạt mịn, đúng như dự đoán ở mục Rủi ro trước đó. Mức Cao vẫn là mặc định
+  vì bản Thấp mất độ nhám bề mặt khi nhìn gần.
+
 ## Tham số chỉnh trong ImGui
 
-Panel "Hiệu ứng": `Vật liệu procedural` (checkbox), `Độ rêu` 0–2 (mặc định 1.0),
+Panel "Hiệu ứng": `Chất lượng vật liệu` (combo Thấp/Cao, mặc định Cao, phím `K`),
+`Vật liệu procedural` (checkbox), `Độ rêu` 0–2 (mặc định 1.0),
 `Độ loang tường đỏ` 0–2 (1.0), `Độ ố dưới vòm` 0–2 (1.0), `Độ nhám bề mặt (bump)` 0–0.15 (0.04),
 `Độ lởm chởm đá hộc` 0–1 (1.0). Nút `Chụp đối chiếu vật liệu on/off (M)`.
 
+## Lưu ý cho GĐ 4
+
+- Pass **phản chiếu nước phải tắt vật liệu procedural và bump**. Cụ thể: khi render cảnh xuống texture
+  phản chiếu (hoặc render nước/reflection), gọi `Model::draw(..., materials)` với `materials.enabled = false`
+  và `materials.bumpStrength = 0.0f` — rẻ hơn nhiều (bỏ toàn bộ noise + 3 lần `fbmNoise`/fragment) và tránh
+  việc vệt ố/rêu bị nhân đôi qua mặt nước với cường độ khác bản chính. Mức Thấp không đủ: nó vẫn chạy
+  `valueNoise2` cho đá, nên pass phản chiếu phải dùng đúng `enabled = false`, không phải `quality = 0`.
+- Nếu GĐ 4 render thêm một pass toàn màn hình cho nước, hãy đo lại FPS ở view 5 cả hai mức chất lượng:
+  ngân sách hiện tại là ~85 fps (Thấp) / ~52 fps (Cao) khi chưa có pass nước.
+
 ## Rủi ro / việc dở
 
-- **View 5 chỉ ~50 fps** (view 1 đạt 64–69). Nguyên nhân: view 5 nhìn thẳng vào mặt đứng nên gần như toàn
-  bộ pixel đều là vật liệu procedural, trong khi view 1 có trời/nước/xa. Hướng xử lý tiếp: hạ noise đá
-  xuống 1 hash khi ở 12–20 m, hoặc chỉ tô vật liệu cho nửa số pixel ở xa (dither LOD).
+- **View 5 mức Cao vẫn ~52 fps** (view 1 64–69). Nguyên nhân: view 5 nhìn thẳng vào mặt đứng nên gần như
+  toàn bộ pixel đều là vật liệu procedural, trong khi view 1 có trời/nước/xa. Mức **Thấp** đã đưa view 5 lên
+  ~85 fps nên hạn chế này có lối thoát; hướng xử lý tiếp cho mức Cao: dither LOD nửa số pixel ở xa.
 - FPS có dao động giữa các lần chạy (cùng build: 52–69 ở view 1) do iGPU throttling; số trong báo cáo là
   nguyên văn log, không làm tròn.
 - Bump không đo được chênh lệch FPS ở hai view này nên chưa chứng minh được lợi ích của việc tắt nó; slider

@@ -80,6 +80,9 @@ uniform float uRedWallBloom;
 uniform float uArchStain;
 uniform float uBumpStrength;
 uniform float uRubbleContrast;
+// 1 = Cao, 0 = Thap. Chi doi trong so cua cac lop procedural, khong doi hinh
+// hoc: muc Thap bo bump, bo hat min va tat dan noise da tu 12 m (mat han 20 m).
+uniform int uMaterialQuality;
 )GLSL";
 
 inline constexpr char kSceneFragmentMain[] = R"GLSL(
@@ -198,15 +201,25 @@ void shadeStone(inout vec3 albedo, inout float roughness, vec3 normal,
                 float distanceToCamera) {
     // Hai lan lay mau: fBm tan so thap (loang lon) + value-noise tan so cao
     // (hat min + vet o). Cac hieu ung khac tai su dung hai truong nay.
+    bool lowQuality = (uMaterialQuality == 0);
     vec2 surface = planarCoords(vWorldPosition, normal);
     float large = valueNoise2(surface * 0.9);
     // Hat min chi can mot hash (nhieu trang, khong can noi suy) -> re hon
-    // mot lan valueNoise 8 hash.
-    float mid = hashPosition(vWorldPosition * 7.0);
-    albedo *= 1.0 + (large - 0.30) * 0.42;
-    float fineFade = 1.0 - smoothstep(18.0, 42.0, distanceToCamera);
+    // mot lan valueNoise 8 hash. Muc Thap bo han hat min.
+    float mid = 0.5;
+    if (!lowQuality) {
+        mid = hashPosition(vWorldPosition * 7.0);
+    }
+    // Muc Thap: bien do vach loang giam dan tu 12 m, mat han o 20 m.
+    float largeWeight =
+        1.0 - (lowQuality ? smoothstep(12.0, 20.0, distanceToCamera) : 0.0);
+    albedo *= 1.0 + (large - 0.30) * 0.42 * largeWeight;
+    float fineFade = lowQuality
+        ? 0.0
+        : 1.0 - smoothstep(18.0, 42.0, distanceToCamera);
     albedo *= 1.0 + (mid - 0.5) * 0.22 * fineFade;
-    roughness = clamp(roughness + (large - 0.30) * 0.10, 0.04, 1.0);
+    roughness = clamp(roughness + (large - 0.30) * 0.10 * largeWeight,
+                      0.04, 1.0);
 
     // Vet o am chay xuong tu mat duoi vong: chi o mat huong xuong, dai y
     // 1.55-2.35 m (duoi dinh vong).
@@ -227,8 +240,13 @@ void shadeStone(inout vec3 albedo, inout float roughness, vec3 normal,
 void shadeRubble(inout vec3 albedo, inout float roughness, vec3 normal,
                  float distanceToCamera) {
     float rubble = valueNoise2(planarCoords(vWorldPosition, normal) * 3.4);
-    float mid = hashPosition(vWorldPosition * 11.0);
-    float detail = 1.0 - smoothstep(16.0, 40.0, distanceToCamera);
+    float mid = 0.5;
+    if (uMaterialQuality != 0) {
+        mid = hashPosition(vWorldPosition * 11.0);
+    }
+    float detail = uMaterialQuality == 0
+        ? 0.0
+        : 1.0 - smoothstep(16.0, 40.0, distanceToCamera);
     albedo *= 1.0 + (rubble - 0.30) * 0.62 * clamp(uRubbleContrast, 0.0, 1.0);
     albedo *= 1.0 + (mid - 0.5) * 0.26 * detail;
     roughness = clamp(roughness + (0.5 - rubble) * 0.35, 0.04, 1.0);
@@ -405,9 +423,10 @@ void main() {
         } else if (uMaterialClass == 6) {
             shadeWood(albedo, roughness, normal, materialDistance);
         }
-        if (uBumpStrength > 0.0001) {
+        if (uBumpStrength > 0.0001 && uMaterialQuality != 0) {
             // Bump chi co y nghia khi nhin gan; tat han sau 18 m de tiet kiem
-            // fragment (da do FPS: xem phase3_report.md).
+            // fragment (da do FPS: xem phase3_report.md). Muc "Thap" bo han
+            // bump vi day la 3 lan fbmNoise (24 hash) moi fragment.
             float bumpFade =
                 1.0 - smoothstep(5.0, 18.0, materialDistance);
             normal = perturbNormal(normal, vWorldPosition, uBumpStrength,

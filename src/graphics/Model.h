@@ -30,6 +30,8 @@ struct MaterialSettings {
     float archStain = 1.0f;
     float bumpStrength = 0.04f;
     float rubbleContrast = 1.0f;
+    // Muc chat luong (0 = Thap, 1 = Cao): chi doi noi dung shader se chay.
+    int quality = 1;
 };
 
 // Owns the OpenGL buffers for one imported static model. Construct and destroy
