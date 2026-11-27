@@ -64,6 +64,15 @@
     màu; tường đỏ nhạt hơn, có mảng vôi bong.
   - View 5 (mặt đứng tham chiếu): mố trụ đá có vệt ố chảy xuống dưới vòm, chân trụ ám rêu, mặt đá hết kiểu
     "tấm be đồng nhất"; bờ nóc gốm xám-nâu loang thay cho men trắng đều.
+- So sánh mức chất lượng (bước 3b), cùng camera view 5, cùng build, 1600×900:
+  `phase3_low_view5.png` (Thấp) và `phase3_high_view5.png` (Cao).
+  - Ở khoảng cách view 5 (~40 m) hai ảnh gần như trùng nhau: trời, mái ngói, tường đỏ, nền phố sau
+    không đổi. Khác biệt dồn vào **mặt đá** (trụ, bờ kè, thân cầu): mức Cao còn hạt mịn dạng chấm/tổ ong
+    li ti và vạch loang rõ hơn, mức Thấp phẳng/trơn hơn. Ảnh hiệu số (difference) chỉ sáng ở vùng đá;
+    PSNR toàn khung **36.98 dB**.
+  - Vì bump đã tắt dần từ 5–18 m nên ở view 5 nó **không còn tác dụng thị giác**, nhưng shader vẫn gọi
+    `perturbNormal` (3 lần `fbmNoise`) rồi nhân với 0 — đây chính là phần chi phí mức Thấp cắt được, giải
+    thích vì sao ảnh khác rất ít mà FPS chênh 52 → 85.
 - Còn khác ảnh thật:
   - Đá ong thật có lỗ rỗ và mảng laterit đỏ nâu; bản dựng chỉ có loang màu + rêu, chưa có lỗ bề mặt.
   - Rêu còn dừng ở "dải" theo hàng đá (do mỗi viên một màu), chưa lan tự nhiên theo vữa.
@@ -146,7 +155,8 @@ Log gốc (Thấp, chạy riêng) —
 
 - **Kết luận:** view 5 từ **~52 fps lên ~85 fps** (đạt ≥60), view 1 từ **~67 lên ~100 fps**. Chi phí chênh
   lệch gần như toàn bộ nằm ở bump + hạt mịn, đúng như dự đoán ở mục Rủi ro trước đó. Mức Cao vẫn là mặc định
-  vì bản Thấp mất độ nhám bề mặt khi nhìn gần.
+  vì bản Thấp mất độ nhám bề mặt khi nhìn gần. Ảnh đối chiếu hai mức: `phase3_low_view5.png` /
+  `phase3_high_view5.png` (xem mục Bằng chứng).
 
 ## Tham số chỉnh trong ImGui
 
