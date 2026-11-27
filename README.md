@@ -34,7 +34,7 @@ cmake -S . -B build-mingw -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build-mingw --parallel 8
 ctest --test-dir build-mingw --output-on-failure
 .\build-mingw\bin\vlt.exe
-```
+```VV
 
 - **Ứng dụng runner độc lập**: `.\build-mingw\bin\hoian_tour.exe`
 - **Công cụ sinh mô hình 3D Chùa Cầu C++**: `.\build-mingw\bin\hoian_builder.exe --output assets/maps/hoian/models/chua_cau.glb`

@@ -645,6 +645,412 @@ void write_glb(const std::map<std::string, Mesh>& scene, const fs::path& outPath
 }
 
 // ----------------------------------------------------------------------------
+// Phase 5: Curved Roof, Yin-Yang Tiles & Bezier Ridge Crest
+// ----------------------------------------------------------------------------
+inline Vec3 cubicBezier(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& p3, float t) {
+    float u = 1.0f - t;
+    float uu = u * u;
+    float tt = t * t;
+    return (uu * u) * p0 + (3.0f * uu * t) * p1 + (3.0f * u * tt) * p2 + (tt * t) * p3;
+}
+
+// Computes roof surface elevation from local longitudinal coordinate a in [-half, half]
+// and transverse coordinate b in [0, span]. Combines concave transverse sweep (curvature)
+// with smooth longitudinal eave upturn toward the bay ends.
+inline float curvedRoofHeight(float a, float b, float half, float span, float crest,
+                              float curvature, float upturn) {
+    float t = std::clamp(std::abs(b) / std::max(span, 1e-4f), 0.0f, 1.0f);
+    float u = std::clamp(std::abs(a) / std::max(half, 1e-4f), 0.0f, 1.0f);
+    float drop = 1.16f * ((1.0f + curvature) * t - curvature * t * t);
+    float sweep = upturn * std::pow(u, 3.2f) * (0.45f + 0.55f * t);
+    return crest - drop + sweep;
+}
+
+// Finite-difference surface normal for orienting tiles along the curved roof slope.
+inline Vec3 curvedRoofNormal(float a, float b, float half, float span, float crest,
+                             float curvature, float upturn, float s, bool rot) {
+    const float eps = 0.02f;
+    float h0 = curvedRoofHeight(a, b, half, span, crest, curvature, upturn);
+    float ha = curvedRoofHeight(a + eps, b, half, span, crest, curvature, upturn);
+    float hb = curvedRoofHeight(a, b + eps, half, span, crest, curvature, upturn);
+    Vec3 da = rot ? Vec3(0.0f, ha - h0, eps) : Vec3(eps, ha - h0, 0.0f);
+    Vec3 db = rot ? Vec3(s * eps, hb - h0, 0.0f) : Vec3(0.0f, hb - h0, s * eps);
+    Vec3 n = unit(cross(db, da));
+    if (n.y < 0.0f) n = n * -1.0f;
+    return n;
+}
+
+// Solid under-roof soffit, closed eave fascia (thickness = 0.14m), rafters and purlins.
+template<typename PointFn>
+void buildRoofThicknessAndFraming(Mesh& frame, PointFn point, float length, float span,
+                                  float crest, float curvature, float upturn,
+                                  float s, bool rot) {
+    const float half = length * 0.5f;
+    const float kRoofThick = 0.14f;
+    const int segA = 12;
+    const int segB = 6;
+
+    // Under-deck soffit grid following the curved roof surface.
+    for (int i = 0; i < segA; ++i) {
+        float a0 = -half + length * i / segA;
+        float a1 = -half + length * (i + 1) / segA;
+        for (int j = 0; j < segB; ++j) {
+            float b0 = span * j / segB;
+            float b1 = span * (j + 1) / segB;
+            std::vector<Vec3> pts = {
+                point(a0, s * b0, curvedRoofHeight(a0, b0, half, span, crest, curvature, upturn) - kRoofThick),
+                point(a1, s * b0, curvedRoofHeight(a1, b0, half, span, crest, curvature, upturn) - kRoofThick),
+                point(a1, s * b1, curvedRoofHeight(a1, b1, half, span, crest, curvature, upturn) - kRoofThick),
+                point(a0, s * b1, curvedRoofHeight(a0, b1, half, span, crest, curvature, upturn) - kRoofThick)
+            };
+            if ((s == 1.0f && !rot) || (s == -1.0f && rot)) {
+                std::reverse(pts.begin(), pts.end());
+            }
+            frame.face(pts, C_WOOD_DARK);
+        }
+
+        // Closed eave fascia along b = span so the roof edge has visible thickness.
+        float h0 = curvedRoofHeight(a0, span, half, span, crest, curvature, upturn);
+        float h1 = curvedRoofHeight(a1, span, half, span, crest, curvature, upturn);
+        std::vector<Vec3> fascia = {
+            point(a0, s * span, h0 - kRoofThick),
+            point(a1, s * span, h1 - kRoofThick),
+            point(a1, s * span, h1 + 0.015f),
+            point(a0, s * span, h0 + 0.015f)
+        };
+        if ((s == -1.0f && !rot) || (s == 1.0f && rot)) {
+            std::reverse(fascia.begin(), fascia.end());
+        }
+        frame.face(fascia, C_WOOD_OLD);
+    }
+
+    // Closed gable-end fascia at a = +-half.
+    for (float endSign : {-1.0f, 1.0f}) {
+        float aEnd = endSign * half;
+        for (int j = 0; j < segB; ++j) {
+            float b0 = span * j / segB;
+            float b1 = span * (j + 1) / segB;
+            float h0 = curvedRoofHeight(aEnd, b0, half, span, crest, curvature, upturn);
+            float h1 = curvedRoofHeight(aEnd, b1, half, span, crest, curvature, upturn);
+            std::vector<Vec3> barge = {
+                point(aEnd, s * b0, h0 - kRoofThick),
+                point(aEnd, s * b1, h1 - kRoofThick),
+                point(aEnd, s * b1, h1 + 0.015f),
+                point(aEnd, s * b0, h0 + 0.015f)
+            };
+            if (((endSign * s) < 0.0f && !rot) || ((endSign * s) > 0.0f && rot)) {
+                std::reverse(barge.begin(), barge.end());
+            }
+            frame.face(barge, C_WOOD_OLD);
+        }
+    }
+
+    // Curved eave purlin and rafters aligned under the soffit.
+    for (int i = 0; i < segA; ++i) {
+        float a0 = -half + length * i / segA;
+        float a1 = -half + length * (i + 1) / segA;
+        frame.rod(point(a0, s * span, curvedRoofHeight(a0, span, half, span, crest, curvature, upturn) - kRoofThick - 0.02f),
+                  point(a1, s * span, curvedRoofHeight(a1, span, half, span, crest, curvature, upturn) - kRoofThick - 0.02f),
+                  0.065f, C_WOOD_OLD, 4);
+    }
+    int rafterCount = std::max(4, static_cast<int>(std::round(length / 0.34f)));
+    for (int i = 0; i <= rafterCount; ++i) {
+        float a = -half + length * i / rafterCount;
+        frame.rod(point(a, 0.0f, curvedRoofHeight(a, 0.0f, half, span, crest, curvature, upturn) - kRoofThick - 0.03f),
+                  point(a, s * span, curvedRoofHeight(a, span, half, span, crest, curvature, upturn) - kRoofThick - 0.02f),
+                  0.045f, C_WOOD_OLD, 6);
+    }
+}
+
+// Yin-yang tiles oriented along the curved roof normal with deterministic per-tile jitter.
+template<typename PointFn>
+void buildCurvedTiles(Mesh& tiles, PointFn point, float length, float span, float crest,
+                      float curvature, float upturn, float s, bool rot,
+                      float old_tile_ratio, uint32_t baySeed) {
+    const float half = length * 0.5f;
+    const int rows = std::max(4, static_cast<int>(std::round(length / 0.166f)));
+    const float pitch = length / rows;
+    const int courses = 10;
+
+    for (int i = 0; i < rows; ++i) {
+        float a = -half + (i + 0.5f) * pitch;
+        for (int j = 0; j < courses; ++j) {
+            float b0 = span * j / courses;
+            float b1 = span * (j + 1) / courses + 0.018f;
+            uint32_t cellId = baySeed * 10007u + static_cast<uint32_t>(i) * 97u +
+                              static_cast<uint32_t>(j) * 13u + (s > 0.0f ? 1u : 2u);
+            float hRand = static_cast<float>(hashBlockId(cellId) & 0xffffu) / 65535.0f;
+            float mRand = static_cast<float>(hashBlockId(cellId ^ 0x5a5a5a5au) & 0xffffu) / 65535.0f;
+
+            bool is_old = hRand < old_tile_ratio;
+            Color tile_base = is_old ? (mRand < 0.28f ? C_TILE_MOSS : C_TILE_OLD) : C_TILE_NEW;
+            Color tile_col = blockJitter(tile_base, cellId);
+
+            for (bool cap : {false, true}) {
+                uint32_t tileId = cellId * 3u + (cap ? 1u : 0u);
+                float jHeight = (static_cast<float>(hashBlockId(tileId) & 0xffu) / 255.0f - 0.5f) * 0.008f;
+                float jTilt = (static_cast<float>((hashBlockId(tileId) >> 8) & 0xffu) / 255.0f - 0.5f) * 0.024f;
+
+                float mid = a + (cap ? pitch * 0.5f : 0.0f);
+                float radius = pitch * (cap ? 0.23f : 0.52f);
+                float lift = (cap ? 0.038f : 0.022f) + jHeight;
+
+                std::vector<std::vector<Vec3>> stations;
+                for (const auto& step_info : {std::make_pair(b0, 0.014f + jTilt * 0.15f),
+                                              std::make_pair(b1, 0.0f)}) {
+                    float b = step_info.first;
+                    float step = step_info.second;
+                    Vec3 nSurf = curvedRoofNormal(mid, b, half, span, crest, curvature, upturn, s, rot);
+                    std::vector<Vec3> ring;
+                    ring.reserve(5);
+                    for (int k = 0; k < 5; ++k) {
+                        float ang = kPi * k / 4.0f;
+                        float ax = mid - radius * std::cos(ang);
+                        float rise = radius * std::sin(ang) * (cap ? 1.0f : -0.41f);
+                        Vec3 basePt = point(ax, s * b, curvedRoofHeight(ax, b, half, span, crest, curvature, upturn));
+                        ring.push_back(basePt + nSurf * (lift + rise + step));
+                    }
+                    stations.push_back(std::move(ring));
+                }
+
+                for (int k = 0; k < 4; ++k) {
+                    std::vector<Vec3> pts = {stations[0][k], stations[0][k + 1], stations[1][k + 1], stations[1][k]};
+                    if ((s == 1.0f && !rot) || (s == -1.0f && rot)) {
+                        std::reverse(pts.begin(), pts.end());
+                    }
+                    tiles.face(pts, cap ? tint(tile_col, 1.09f) : tile_col);
+                }
+                const auto& lip = stations[1];
+                const float lipDrop = (j == courses - 1) ? 0.042f : 0.026f;
+                for (int k = 0; k < 4; ++k) {
+                    Vec3 p = lip[k], q = lip[k + 1];
+                    tiles.face({p, q, {q.x, q.y - lipDrop, q.z}, {p.x, p.y - lipDrop, p.z}},
+                               tint(tile_col, 0.80f));
+                }
+
+                // Small ceramic eave medallion at the tip of each cap tile (matches reference photo).
+                if (cap && j == courses - 1) {
+                    Vec3 tipCenter = (lip[1] + lip[3]) * 0.5f;
+                    tipCenter.y -= 0.016f;
+                    Vec3 outDir = rot ? Vec3(s, 0.0f, 0.0f) : Vec3(0.0f, 0.0f, s);
+                    Vec3 rightDir = rot ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(1.0f, 0.0f, 0.0f);
+                    Vec3 upDir(0.0f, 1.0f, 0.0f);
+                    auto emitDisc = [&](float r, float offset, const Color& c) {
+                        std::vector<Vec3> dpts;
+                        dpts.reserve(8);
+                        for (int m = 0; m < 8; ++m) {
+                            float ang = kTau * m / 8.0f;
+                            dpts.push_back(tipCenter + outDir * offset +
+                                           rightDir * (r * std::cos(ang)) +
+                                           upDir * (r * std::sin(ang)));
+                        }
+                        if ((s == -1.0f && !rot) || (s == 1.0f && rot)) {
+                            std::reverse(dpts.begin(), dpts.end());
+                        }
+                        tiles.face(dpts, c);
+                    };
+                    emitDisc(0.036f, 0.004f, Color(172, 165, 148));
+                    emitDisc(0.024f, 0.007f, C_COBALT);
+                    emitDisc(0.011f, 0.009f, C_PORCELAIN);
+                }
+            }
+        }
+    }
+}
+
+// Weathered mortar ridge crest with pierced lattice frieze, end finials, and compact Bezier clouds.
+template<typename PointFn, typename CrownFn>
+void buildBezierCrest(Mesh& glaze, PointFn point, float half, CrownFn crown, bool central, bool rot) {
+    const Color kMortarBase(152, 144, 128);
+    const Color kMortarLight(174, 166, 148);
+    const Color kMortarDark(98, 92, 82);
+    const Color kLatticeClay(118, 76, 58);
+
+    const int ridgeSegs = 28;
+    const float ridgeH = central ? 0.28f : 0.23f;
+
+    // Horizontal mortar base beam, upper coping, and recessed dark backing.
+    for (int i = 0; i < ridgeSegs; ++i) {
+        float a0 = -half + 2.0f * half * i / ridgeSegs;
+        float a1 = -half + 2.0f * half * (i + 1) / ridgeSegs;
+        Color segCol = blockJitter(kMortarBase, static_cast<uint32_t>(i + 17));
+        Color topCol = blockJitter(kMortarLight, static_cast<uint32_t>(i + 91));
+
+        glaze.rod(point(a0, 0.0f, crown(a0)), point(a1, 0.0f, crown(a1)), 0.095f, segCol, 8);
+        glaze.rod(point(a0, 0.0f, crown(a0) + ridgeH), point(a1, 0.0f, crown(a1) + ridgeH), 0.048f, topCol, 8);
+        for (float depth : {-0.034f, 0.034f}) {
+            std::vector<Vec3> back = {
+                point(a0, depth, crown(a0) + 0.03f),
+                point(a1, depth, crown(a1) + 0.03f),
+                point(a1, depth, crown(a1) + ridgeH - 0.02f),
+                point(a0, depth, crown(a0) + ridgeH - 0.02f)
+            };
+            if ((depth < 0.0f && !rot) || (depth > 0.0f && rot)) {
+                std::reverse(back.begin(), back.end());
+            }
+            glaze.face(back, kMortarDark);
+        }
+    }
+
+    // Pierced circular/cross lattice frieze inside the crest frame (matches photo 2).
+    const int latticeCount = std::max(8, static_cast<int>(std::round((half * 2.0f - 0.36f) / 0.14f)));
+    const float latSpan = half * 2.0f - 0.36f;
+    for (int i = 0; i < latticeCount; ++i) {
+        float a = -latSpan * 0.5f + latSpan * (i + 0.5f) / latticeCount;
+        float yMid = crown(a) + ridgeH * 0.50f;
+        float rLat = ridgeH * 0.34f;
+        Color cLat = blockJitter(kLatticeClay, static_cast<uint32_t>(i + 301));
+        for (float depth : {-0.042f, 0.042f}) {
+            glaze.rod(point(a - rLat, depth, yMid - rLat * 0.7f),
+                      point(a + rLat, depth, yMid + rLat * 0.7f), 0.015f, cLat, 4);
+            glaze.rod(point(a - rLat, depth, yMid + rLat * 0.7f),
+                      point(a + rLat, depth, yMid - rLat * 0.7f), 0.015f, cLat, 4);
+        }
+    }
+
+    // End square pilasters with small blue-and-white porcelain discs + central dividers.
+    for (float x : {-half + 0.07f, half - 0.07f}) {
+        float yBase = crown(x);
+        glaze.rod(point(x, 0.0f, yBase - 0.02f), point(x, 0.0f, yBase + ridgeH + 0.16f), 0.075f, kMortarBase, 4);
+        for (float side : {-1.0f, 1.0f}) {
+            glaze.rod(point(x, side * 0.07f, yBase + ridgeH * 0.6f),
+                      point(x, side * 0.085f, yBase + ridgeH * 0.6f), 0.055f, C_PORCELAIN, 12);
+            glaze.rod(point(x, side * 0.075f, yBase + ridgeH * 0.6f),
+                      point(x, side * 0.092f, yBase + ridgeH * 0.6f), 0.034f, C_COBALT, 12);
+        }
+    }
+    for (float x : {-half * 0.52f, half * 0.52f}) {
+        glaze.rod(point(x, 0.0f, crown(x)), point(x, 0.0f, crown(x) + ridgeH + 0.03f), 0.044f, kMortarLight, 6);
+    }
+
+    // Helper: extrude a weathered mortar cubic Bezier scroll.
+    auto emitMortarBezier = [&](const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& p3,
+                                float radius, const Color& col, int segs = 10) {
+        std::vector<Vec3> pts;
+        pts.reserve(segs + 1);
+        for (int k = 0; k <= segs; ++k) {
+            pts.push_back(cubicBezier(p0, p1, p2, p3, static_cast<float>(k) / segs));
+        }
+        glaze.path(pts, radius, col, 6);
+    };
+
+    // End upturned scroll finials (dau kim) curving inward at both ends of the ridge.
+    for (float endSign : {-1.0f, 1.0f}) {
+        float xEnd = endSign * (half - 0.09f);
+        float y0 = crown(xEnd) + ridgeH + 0.02f;
+        emitMortarBezier(
+            point(xEnd, 0.0f, y0),
+            point(xEnd + endSign * 0.10f, 0.0f, y0 + 0.28f),
+            point(xEnd - endSign * 0.16f, 0.0f, y0 + 0.34f),
+            point(xEnd - endSign * 0.24f, 0.0f, y0 + 0.16f),
+            0.042f, kMortarLight, 10);
+        emitMortarBezier(
+            point(xEnd - endSign * 0.18f, 0.0f, y0 + 0.02f),
+            point(xEnd - endSign * 0.36f, 0.0f, y0 + 0.24f),
+            point(xEnd - endSign * 0.54f, 0.0f, y0 + 0.20f),
+            point(xEnd - endSign * 0.62f, 0.0f, y0 + 0.06f),
+            0.034f, kMortarBase, 8);
+    }
+
+    // Central medallion + symmetric Bezier cloud cluster (compact, weathered mortar).
+    const float yCenter = crown(0.0f) + ridgeH + 0.04f;
+    const float cScale = central ? 1.15f : 0.92f;
+    for (const auto& item : {std::make_pair(0.115f * cScale, kMortarBase),
+                             std::make_pair(0.088f * cScale, C_PORCELAIN),
+                             std::make_pair(0.058f * cScale, C_COBALT),
+                             std::make_pair(0.026f * cScale, C_PORCELAIN)}) {
+        float r = item.first;
+        float d = 0.135f - r * 0.6f;
+        glaze.rod(point(0.0f, -d, yCenter + 0.13f * cScale),
+                  point(0.0f, d, yCenter + 0.13f * cScale), r, item.second, 14);
+    }
+    for (float side : {-1.0f, 1.0f}) {
+        emitMortarBezier(
+            point(side * 0.08f * cScale, 0.0f, yCenter + 0.03f),
+            point(side * 0.22f * cScale, 0.0f, yCenter + 0.26f * cScale),
+            point(side * 0.44f * cScale, 0.0f, yCenter + 0.24f * cScale),
+            point(side * 0.54f * cScale, 0.0f, yCenter + 0.11f * cScale),
+            0.036f * cScale, kMortarLight, 9);
+        emitMortarBezier(
+            point(side * 0.05f * cScale, 0.0f, yCenter + 0.16f * cScale),
+            point(side * 0.12f * cScale, 0.0f, yCenter + 0.30f * cScale),
+            point(side * 0.26f * cScale, 0.0f, yCenter + 0.28f * cScale),
+            point(side * 0.30f * cScale, 0.0f, yCenter + 0.16f * cScale),
+            0.028f * cScale, kMortarBase, 8);
+    }
+}
+
+// Phase 5 entry point: curved roof surface with thickness, yin-yang tiles, and Bezier crest.
+inline void curvedRoof(Mesh& tiles, Mesh& glaze, Mesh& frame,
+                       float cx, float cz, float width, float length, float crest,
+                       float curvature, float upturn, bool rot, bool central,
+                       float old_tile_ratio, uint32_t baySeed) {
+    const float span = width * 0.5f;
+    const float half = length * 0.5f;
+    auto point = [&](float a, float b, float y) -> Vec3 {
+        return rot ? Vec3(cx + b, y, cz + a) : Vec3(cx + a, y, cz + b);
+    };
+
+    for (float s : {-1.0f, 1.0f}) {
+        buildRoofThicknessAndFraming(frame, point, length, span, crest, curvature, upturn, s, rot);
+        buildCurvedTiles(tiles, point, length, span, crest, curvature, upturn, s, rot, old_tile_ratio, baySeed);
+    }
+
+    auto crown = [&](float a) -> float {
+        float u = std::clamp(std::abs(a) / std::max(half, 1e-4f), 0.0f, 1.0f);
+        return curvedRoofHeight(a, 0.0f, half, span, crest, curvature, upturn) +
+               0.11f + 0.26f * upturn * std::pow(u, 4.0f);
+    };
+    buildBezierCrest(glaze, point, half, crown, central, rot);
+}
+
+// Two stone support pillars under the cantilevered back shrine (H08_Shrine)
+// extending from the riverbed (-0.98m) up to the lifted shrine floor (1.17m + deckLift).
+inline void buildShrineSupportPillars(Mesh& piers, float deckLift) {
+    const float yBottom = -0.98f;
+    const float yTop = 1.17f + deckLift + 0.03f; // 3cm embed into shrine floor
+    const float yWater = -0.23f;
+
+    auto pillarColor = [&](float y, uint32_t id) -> Color {
+        float t = std::clamp((y - yWater) / 0.85f, 0.0f, 1.0f);
+        Color base(
+            static_cast<int>(C_STONE_WET.r + (C_STONE_DRY.r - C_STONE_WET.r) * t),
+            static_cast<int>(C_STONE_WET.g + (C_STONE_DRY.g - C_STONE_WET.g) * t),
+            static_cast<int>(C_STONE_WET.b + (C_STONE_DRY.b - C_STONE_WET.b) * t)
+        );
+        return blockJitter(base, id);
+    };
+
+    const float zPillar = -5.45f;
+    for (int pIdx = 0; pIdx < 2; ++pIdx) {
+        float xPillar = (pIdx == 0 ? -1.0f : 1.0f) * 1.72f;
+        uint32_t seedBase = 8000u + static_cast<uint32_t>(pIdx) * 500u;
+
+        // Core shaft + flared submerged stone footing.
+        piers.box({xPillar, (yBottom + yTop) * 0.5f, zPillar},
+                  {0.54f, yTop - yBottom, 0.54f}, C_STONE_WET);
+        piers.box({xPillar, (yBottom + 0.05f) * 0.5f, zPillar},
+                  {0.72f, 0.05f - yBottom, 0.72f}, pillarColor(-0.15f, seedBase + 1u));
+        piers.box({xPillar, 0.18f, zPillar},
+                  {0.64f, 0.28f, 0.64f}, pillarColor(0.18f, seedBase + 2u));
+
+        // Stone courses up to the capital.
+        const float courseH = 0.26f;
+        int courses = static_cast<int>(std::floor((yTop - 0.14f - 0.30f) / courseH));
+        for (int c = 0; c < courses; ++c) {
+            float yc = 0.32f + (c + 0.5f) * courseH;
+            float w = 0.58f + ((c % 2 == 0) ? 0.02f : -0.01f);
+            piers.box({xPillar, yc, zPillar}, {w, courseH - 0.018f, w},
+                      pillarColor(yc, seedBase + 10u + static_cast<uint32_t>(c)));
+        }
+
+        // Stone capital / corbel right under the shrine floor.
+        piers.box({xPillar, yTop - 0.09f, zPillar},
+                  {0.68f, 0.16f, 0.68f}, pillarColor(yTop, seedBase + 99u));
+    }
+}
+
+// ----------------------------------------------------------------------------
 // Scene Builder
 // ----------------------------------------------------------------------------
 std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
@@ -652,7 +1058,8 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
                                         float old_tile_ratio,
                                         float weathering,
                                         const fs::path& pgmPath,
-                                        unsigned int seed = 1719) {
+                                        unsigned int seed = 1719,
+                                        bool enable_curved_roof = true) {
     std::mt19937 rng(seed);
     std::uniform_real_distribution<float> dist(0.0f, 1.0f);
     auto randUniform = [&](float a, float b) -> float { return a + (b - a) * dist(rng); };
@@ -1279,12 +1686,23 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
         }
     };
 
-    build_roof(0, 0, 4.6f, 2.16f, 5.24f, false, true);
-    for (float side : {-1.0f, 1.0f}) {
-        build_roof(side * 4.43f, 0, 4.26f, 2.11f, 5.05f);
-        build_roof(side * 7.89f, 0, 4.65f, 1.53f, 4.84f, true);
+    if (enable_curved_roof) {
+        // Phase 5: curved roof with thickness, normal-aligned tiles, and Bezier ridge crest.
+        curvedRoof(tiles, glaze, frame, 0, 0, 4.32f, 4.6f, 5.26f, 0.42f, 0.18f, false, true, old_tile_ratio, 1u);
+        uint32_t bayIdx = 2u;
+        for (float side : {-1.0f, 1.0f}) {
+            curvedRoof(tiles, glaze, frame, side * 4.43f, 0, 4.22f, 4.26f, 5.06f, 0.40f, 0.15f, false, false, old_tile_ratio, bayIdx++);
+            curvedRoof(tiles, glaze, frame, side * 7.89f, 0, 3.06f, 4.65f, 4.86f, 0.36f, 0.14f, true, false, old_tile_ratio, bayIdx++);
+        }
+        curvedRoof(tiles, glaze, frame, 0, -3.91f, 4.76f, 5.48f, 5.32f, 0.40f, 0.15f, true, false, old_tile_ratio, bayIdx);
+    } else {
+        build_roof(0, 0, 4.6f, 2.16f, 5.24f, false, true);
+        for (float side : {-1.0f, 1.0f}) {
+            build_roof(side * 4.43f, 0, 4.26f, 2.11f, 5.05f);
+            build_roof(side * 7.89f, 0, 4.65f, 1.53f, 4.84f, true);
+        }
+        build_roof(0, -3.91f, 5.48f, 2.38f, 5.30f, true);
     }
-    build_roof(0, -3.91f, 5.48f, 2.38f, 5.30f, true);
 
     // -------------------------------------------------------------------------
     // H08_Shrine: Bac De Tran Vu Shrine, screen & authentic shallow interior
@@ -1490,6 +1908,10 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
         }
     }
 
+    if (enable_curved_roof) {
+        buildShrineSupportPillars(piers, kDeckLift);
+    }
+
     return scene;
 }
 
@@ -1501,6 +1923,7 @@ int main(int argc, char** argv) {
     float deck_arch_cm = 34.0f;
     float old_tile_ratio = 0.30f;
     float weathering = 0.40f;
+    bool enable_curved_roof = true;
     fs::path outPath;
 
     for (int i = 1; i < argc; ++i) {
@@ -1513,6 +1936,8 @@ int main(int argc, char** argv) {
             old_tile_ratio = std::stof(argv[++i]);
         } else if (arg == "--weathering" && i + 1 < argc) {
             weathering = std::stof(argv[++i]);
+        } else if (arg == "--no-curved-roof") {
+            enable_curved_roof = false;
         } else if (arg == "--output" && i + 1 < argc) {
             outPath = argv[++i];
         }
@@ -1532,11 +1957,12 @@ int main(int argc, char** argv) {
     std::cout << "  deck_arch_cm:   " << deck_arch_cm << " cm\n";
     std::cout << "  old_tile_ratio: " << old_tile_ratio << "\n";
     std::cout << "  weathering:     " << weathering << "\n";
+    std::cout << "  curved_roof:    " << (enable_curved_roof ? "on" : "off") << "\n";
     std::cout << "  pgmPath:        " << pgmPath.string() << "\n";
     std::cout << "  output:         " << outPath.string() << "\n";
 
     try {
-        auto scene = build_scene(statue_layout, deck_arch_cm, old_tile_ratio, weathering, pgmPath);
+        auto scene = build_scene(statue_layout, deck_arch_cm, old_tile_ratio, weathering, pgmPath, 1719, enable_curved_roof);
         write_glb(scene, outPath);
 
         size_t triMonument = 0, triEnv = 0;
