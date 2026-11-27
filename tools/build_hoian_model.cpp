@@ -64,6 +64,25 @@ inline Color tint(const Color& c, float k) {
     };
 }
 
+// Deterministic 32-bit hash (fixed seed) used to give every stone its own
+// brightness. Hashing the block's grid coordinates instead of drawing from the
+// RNG stream keeps a block's tone identical even if the build order changes.
+inline uint32_t hashBlockId(uint32_t value) {
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    value ^= value >> 16;
+    return value;
+}
+
+// +-8 % brightness per block, baked into the vertex colour (linear space).
+inline Color blockJitter(const Color& c, uint32_t blockId) {
+    const uint32_t h = hashBlockId(blockId * 0x9e3779b1u + 1719u);
+    const float r = static_cast<float>(h & 0x00ffffffu) / 16777215.0f;
+    return tint(c, 0.92f + 0.16f * r);
+}
+
 inline float srgbToLinear(float v) {
     float val = v / 255.0f;
     return (val <= 0.04045f) ? (val / 12.92f) : std::pow((val + 0.055f) / 1.055f, 2.4f);
@@ -853,7 +872,17 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
                     const float x1 = x + len;
                     const float xm = 0.5f * (x0 + x1);
                     if (len > 0.10f && ym < stoneTopAt(xm) - 0.02f) {
-                        Color c = varied(C_STONE_BASE, 0.12f);
+                        // Tung vien da nhan sac do rieng: hash tren (lop, x, mat)
+                        // nen moi vien lech +-8 %, tai lap duoc giua cac lan build.
+                        const uint32_t blockId =
+                            static_cast<uint32_t>(row) * 8191u ^
+                            static_cast<uint32_t>(
+                                static_cast<int32_t>(std::lround(x0 * 100.0f)) * 131) ^
+                            (sz > 0.0f ? 17u : 0u);
+                        // Van rut mot so ngau nhien nhu ban cu de chieu dai
+                        // vien (va do lech z) giu nguyen bo cuc Giai doan 2.
+                        (void)randUniform(1.0f - 0.12f, 1.0f + 0.12f);
+                        Color c = blockJitter(C_STONE_BASE, blockId);
                         const float hAboveWater = ym - kWaterY;
                         if (hAboveWater < 0.35f)
                             c = mixColor(c, C_STONE_WET,
@@ -1363,12 +1392,22 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
         for (int j = 0; j < 4; ++j) {
             for (int k = 0; k < 70; ++k) {
                 float zz = -42.0f + k * 1.22f + (j % 2) * 0.60f;
-                bank.box({s * 6.08f, -0.2f + j * 0.37f, zz}, {0.16f, 0.362f, 1.215f}, varied(C_STONE_DRY));
+                const uint32_t faceId =
+                    static_cast<uint32_t>(j) * 4099u ^
+                    static_cast<uint32_t>(k) * 131u ^
+                    (s > 0.0f ? 7u : 0u) ^ 0x51u;
+                (void)randUniform(1.0f - 0.08f, 1.0f + 0.08f);
+                bank.box({s * 6.08f, -0.2f + j * 0.37f, zz}, {0.16f, 0.362f, 1.215f},
+                         blockJitter(C_STONE_DRY, faceId));
             }
         }
         for (int k = 0; k < 107; ++k) {
             float zz = -40.0f + k * 0.75f;
-            bank.box({s * 6.60f, 1.15f, zz}, {1.17f, 0.092f, 0.735f}, varied(Color(181, 171, 150)));
+            const uint32_t slabId =
+                static_cast<uint32_t>(k) * 257u ^ (s > 0.0f ? 3u : 0u) ^ 0x2b1u;
+            (void)randUniform(1.0f - 0.08f, 1.0f + 0.08f);
+            bank.box({s * 6.60f, 1.15f, zz}, {1.17f, 0.092f, 0.735f},
+                     blockJitter(Color(181, 171, 150), slabId));
         }
     }
 

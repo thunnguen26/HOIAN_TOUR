@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "graphics/MaterialClass.h"
 #include "graphics/ModelAsset.h"
 #include "world/Picking.h"
 
@@ -19,6 +20,16 @@ class ShaderProgram;
 struct ModelHit {
     std::string nodeName;
     float distance = 0.0f;
+};
+
+// Tham so vat lieu procedural, chinh duoc tu ImGui (Giai doan 3).
+struct MaterialSettings {
+    bool enabled = true;
+    float mossAmount = 1.0f;
+    float redWallBloom = 1.0f;
+    float archStain = 1.0f;
+    float bumpStrength = 0.04f;
+    float rubbleContrast = 1.0f;
 };
 
 // Owns the OpenGL buffers for one imported static model. Construct and destroy
@@ -34,7 +45,8 @@ public:
     void draw(const ShaderProgram& shader, const glm::mat4& viewProjection,
               const glm::vec3& cameraPosition,
               const glm::vec3& lightDirection,
-              const std::string& highlightedNode = {}) const;
+              const std::string& highlightedNode = {},
+              const MaterialSettings& materials = {}) const;
     void drawDepth(const ShaderProgram& shader,
                    const glm::mat4& lightSpaceMatrix,
                    const std::string& excludedNode) const;

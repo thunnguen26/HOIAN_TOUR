@@ -69,7 +69,8 @@ public:
 
     void draw(const ShaderProgram& shader, const glm::mat4& viewProjection,
               const glm::vec3& lightDirection,
-              const std::string& highlightedNode) const {
+              const std::string& highlightedNode,
+              const MaterialSettings& materials) const {
         shader.setMat4("uMvp", viewProjection * m_nodeTransform);
         shader.setMat4("uModel", m_nodeTransform);
         shader.setMat3(
@@ -79,6 +80,15 @@ public:
         shader.setFloat("uMetallic", m_metallic);
         shader.setFloat("uRoughness", m_roughness);
         shader.setInt("uHighlighted", m_nodeName == highlightedNode ? 1 : 0);
+        shader.setInt("uMaterialEnabled", materials.enabled ? 1 : 0);
+        shader.setInt(
+            "uMaterialClass",
+            static_cast<int>(materialClassForNode(m_nodeName)));
+        shader.setFloat("uMossAmount", materials.mossAmount);
+        shader.setFloat("uRedWallBloom", materials.redWallBloom);
+        shader.setFloat("uArchStain", materials.archStain);
+        shader.setFloat("uBumpStrength", materials.bumpStrength);
+        shader.setFloat("uRubbleContrast", materials.rubbleContrast);
         glBindVertexArray(m_vao);
         glDrawElements(GL_TRIANGLES, m_indexCount, GL_UNSIGNED_INT, nullptr);
     }
@@ -148,11 +158,13 @@ void Model::draw(const ShaderProgram& shader,
                  const glm::mat4& viewProjection,
                  const glm::vec3& cameraPosition,
                  const glm::vec3& lightDirection,
-                 const std::string& highlightedNode) const {
+                 const std::string& highlightedNode,
+                 const MaterialSettings& materials) const {
     shader.use();
     shader.setVec3("uCameraPosition", cameraPosition);
     for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
-        mesh->draw(shader, viewProjection, lightDirection, highlightedNode);
+        mesh->draw(shader, viewProjection, lightDirection, highlightedNode,
+                   materials);
     }
     glBindVertexArray(0);
 }

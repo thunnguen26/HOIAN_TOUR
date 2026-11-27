@@ -157,6 +157,7 @@ set(VLT_SOURCES
     src/core/Time.cpp
     src/core/Window.cpp
     src/graphics/Camera.cpp
+    src/graphics/DirectionalShadowMap.cpp
     src/graphics/HotspotRenderer.cpp
     src/graphics/ImageWriter.cpp
     src/graphics/Model.cpp
@@ -222,6 +223,12 @@ target_include_directories(vlt_input_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
 target_link_libraries(vlt_input_tests PRIVATE glfw)
 
 add_test(NAME input_state COMMAND vlt_input_tests)
+
+add_executable(vlt_material_tests tests/material_tests.cpp)
+target_include_directories(vlt_material_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+add_test(NAME material_class COMMAND vlt_material_tests)
 
 add_executable(vlt_camera_tests
     tests/camera_tests.cpp

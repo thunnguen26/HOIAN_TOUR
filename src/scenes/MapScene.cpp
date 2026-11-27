@@ -216,6 +216,8 @@ void MapScene::update(double deltaSeconds, const Input& input) {
                     sampleDuration;
             m_fpsSampleStart = now;
             m_fpsSampleFrameCount = 0;
+            VLT_LOG_INFO("FPS sample: %.1f fps | %.2f ms/frame (3 s window).",
+                         m_fps, m_frameTimeMilliseconds);
         }
 
         if (input.wasKeyPressed(GLFW_KEY_F11)) {
@@ -292,6 +294,27 @@ void MapScene::update(double deltaSeconds, const Input& input) {
             captureShadowFactorDebug(2, "phase1b_shadow_factor_view3");
         } else if (input.wasKeyPressed(GLFW_KEY_J)) {
             captureDiagnosticView(4, 1, "phase1b_shadow_depth_view2");
+        } else if (input.wasKeyPressed(GLFW_KEY_M)) {
+            captureMaterialComparison();
+        }
+
+        // Bon anh doi chieu bat/tat vat lieu o cung camera (view 1 va view 5).
+        if (m_materialCaptureActive && !m_captureSinglePending) {
+            if (m_materialCaptureStep >= 4) {
+                m_materialCaptureActive = false;
+            } else {
+                const bool enabled = m_materialCaptureStep % 2 == 0;
+                const std::size_t viewpointIndex =
+                    m_materialCaptureStep < 2 ? 0 : 4;
+                const char* state = enabled ? "on" : "off";
+                const int viewNumber = m_materialCaptureStep < 2 ? 1 : 5;
+                m_proceduralEnabled = enabled;
+                setCameraViewpoint(m_camera,
+                                   m_mapData.viewpoints[viewpointIndex]);
+                captureCurrentView("phase3_" + std::string(state) +
+                                   "_view" + std::to_string(viewNumber));
+                ++m_materialCaptureStep;
+            }
         }
 
         if (m_captureAllActive) {
@@ -600,8 +623,15 @@ void MapScene::renderSceneContents() {
             m_selectedPartIndex
                 ? m_mapData.parts[*m_selectedPartIndex].node
                 : std::string();
+        MaterialSettings materials;
+        materials.enabled = m_proceduralEnabled;
+        materials.mossAmount = m_mossAmount;
+        materials.redWallBloom = m_redWallBloom;
+        materials.archStain = m_archStain;
+        materials.bumpStrength = m_bumpStrength;
+        materials.rubbleContrast = m_rubbleContrast;
         m_model->draw(*m_shader, viewProjection, m_camera.position(),
-                      lightDirection, highlightedNode);
+                      lightDirection, highlightedNode, materials);
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
         glActiveTexture(static_cast<GLenum>(previousActiveTexture));
         if (m_hotspotRenderer && m_debugMode == 0) {
@@ -809,6 +839,23 @@ void MapScene::captureDiagnosticView(
 void MapScene::captureShadowFactorDebug(std::size_t viewpointIndex,
                                         const std::string& name) {
     captureDiagnosticView(3, viewpointIndex, name);
+}
+
+void MapScene::captureMaterialComparison() {
+    if (!m_mapLoaded || m_mapData.viewpoints.size() < 5) {
+        VLT_LOG_ERROR(
+            "Cannot capture the material comparison without five views.");
+        return;
+    }
+    if (m_captureAllActive || m_captureSinglePending ||
+        m_materialCaptureActive) {
+        VLT_LOG_WARN("A screenshot capture is already in progress.");
+        return;
+    }
+    m_materialCaptureActive = true;
+    m_materialCaptureStep = 0;
+    VLT_LOG_INFO(
+        "Capturing procedural material on/off at views 1 and 5 (same camera).");
 }
 
 glm::vec3 MapScene::sunDirection() const {
@@ -1039,6 +1086,19 @@ void MapScene::renderUI() {
     if (ImGui::CollapsingHeader("Hiệu ứng", ImGuiTreeNodeFlags_DefaultOpen)) {
         bool performanceSettingsChanged = false;
         performanceSettingsChanged |=
+            ImGui::Checkbox("Vật liệu procedural", &m_proceduralEnabled);
+        if (m_proceduralEnabled) {
+            ImGui::SliderFloat("Độ rêu", &m_mossAmount, 0.0f, 2.0f, "%.2f");
+            ImGui::SliderFloat("Độ loang tường đỏ", &m_redWallBloom, 0.0f, 2.0f,
+                               "%.2f");
+            ImGui::SliderFloat("Độ ố dưới vòm", &m_archStain, 0.0f, 2.0f,
+                               "%.2f");
+            ImGui::SliderFloat("Độ nhám bề mặt (bump)", &m_bumpStrength, 0.0f,
+                               0.15f, "%.3f");
+            ImGui::SliderFloat("Độ lởm chởm đá hộc", &m_rubbleContrast, 0.0f,
+                               1.0f, "%.2f");
+        }
+        performanceSettingsChanged |=
             ImGui::Checkbox("Bóng đổ", &m_shadowsEnabled);
         performanceSettingsChanged |=
             ImGui::Checkbox("Sương mù", &m_fogEnabled);
@@ -1174,6 +1234,9 @@ void MapScene::renderUI() {
     ImGui::SameLine();
     if (ImGui::Button("Chụp view 5 - reference (P)")) {
         captureDiagnosticView(0, 4, "phase2_before_view5");
+    }
+    if (ImGui::Button("Chụp đối chiếu vật liệu on/off (M)")) {
+        captureMaterialComparison();
     }
     if (ImGui::CollapsingHeader("Đo FPS và chẩn đoán GĐ 1b",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {

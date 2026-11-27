@@ -72,6 +72,14 @@ uniform int uDebugMode;
 uniform int uFogEnabled;
 uniform float uFogDensity;
 uniform vec3 uFogColor;
+
+uniform int uMaterialEnabled;
+uniform int uMaterialClass;
+uniform float uMossAmount;
+uniform float uRedWallBloom;
+uniform float uArchStain;
+uniform float uBumpStrength;
+uniform float uRubbleContrast;
 )GLSL";
 
 inline constexpr char kSceneFragmentMain[] = R"GLSL(
@@ -128,6 +136,181 @@ float valueNoise(vec3 position) {
             hashPosition(cell + vec3(1.0, 1.0, 1.0)), offset.x),
         offset.y);
     return mix(lower, upper, offset.z);
+}
+
+// --- Giai doan 3: vat lieu procedural -------------------------------------
+// Mo ta bang tieng Viet nam trong bao cao phase3_report.md. Moi lop nhan
+// albedo/roughness, khong doi hinh hoc, khong dung texture.
+
+// fBm value-noise: 4 octave toi da, tan so gap 2.03 lan, bien do giam 1/2.
+// Gia tri tra ve ~[0, 0.9] voi trung binh ~0.44 (3 octave).
+float fbmNoise(vec3 position, int octaves) {
+    float total = 0.0;
+    float amplitude = 0.5;
+    for (int i = 0; i < 4; ++i) {
+        if (i >= octaves) {
+            break;
+        }
+        total += amplitude * valueNoise(position);
+        position = position * 2.03 + vec3(11.3, 7.1, 3.7);
+        amplitude *= 0.5;
+    }
+    return total;
+}
+
+// value-noise 2D chi 4 hash (thay vi 8 cua ban 3D). Chi dung cho mat phang
+// (da, go, gom) chieu theo truc phap tuyen chiem uu the -> re hon mot nua.
+float valueNoise2(vec2 position) {
+    vec2 cell = floor(position);
+    vec2 offset = fract(position);
+    offset = offset * offset * (3.0 - 2.0 * offset);
+    float lower = mix(hashPosition(vec3(cell, 0.0)),
+                      hashPosition(vec3(cell + vec2(1.0, 0.0), 0.0)),
+                      offset.x);
+    float upper = mix(hashPosition(vec3(cell + vec2(0.0, 1.0), 0.0)),
+                      hashPosition(vec3(cell + vec2(1.0, 1.0), 0.0)),
+                      offset.x);
+    return mix(lower, upper, offset.y);
+}
+
+// Chieu diem len mat phang co phap tuyen gan voi truc X hoac Z.
+vec2 planarCoords(vec3 position, vec3 normal) {
+    return abs(normal.z) >= abs(normal.x) ? position.xy : position.zy;
+}
+
+// Reu chi moc o chan gan nuoc va tren mat huong len. "patch" la truong noise
+// da lay san tu lop goi (khong lay mau them) de tiet kiem fragment.
+void applyMoss(inout vec3 albedo, inout float roughness, vec3 normal,
+               float patchField) {
+    float heightBand =
+        1.0 - smoothstep(-0.05, 1.15, vWorldPosition.y);  // mat nuoc y=-0.23
+    float upness = clamp(normal.y, 0.0, 1.0);
+    float moss = uMossAmount * clamp(heightBand * 0.95 + upness * 0.55, 0.0, 1.0);
+    moss *= smoothstep(0.30, 0.62, patchField);
+    moss = clamp(moss, 0.0, 1.0);
+    albedo = mix(albedo, vec3(0.055, 0.085, 0.030), moss * 0.82);
+    roughness = mix(roughness, 0.96, moss);
+}
+
+// Da xep lop (H01): loang lon + hat min, khong dung luoi vien vi vien da da
+// duoc bake sac do trong builder (vertex color).
+void shadeStone(inout vec3 albedo, inout float roughness, vec3 normal,
+                float distanceToCamera) {
+    // Hai lan lay mau: fBm tan so thap (loang lon) + value-noise tan so cao
+    // (hat min + vet o). Cac hieu ung khac tai su dung hai truong nay.
+    vec2 surface = planarCoords(vWorldPosition, normal);
+    float large = valueNoise2(surface * 0.9);
+    // Hat min chi can mot hash (nhieu trang, khong can noi suy) -> re hon
+    // mot lan valueNoise 8 hash.
+    float mid = hashPosition(vWorldPosition * 7.0);
+    albedo *= 1.0 + (large - 0.30) * 0.42;
+    float fineFade = 1.0 - smoothstep(18.0, 42.0, distanceToCamera);
+    albedo *= 1.0 + (mid - 0.5) * 0.22 * fineFade;
+    roughness = clamp(roughness + (large - 0.30) * 0.10, 0.04, 1.0);
+
+    // Vet o am chay xuong tu mat duoi vong: chi o mat huong xuong, dai y
+    // 1.55-2.35 m (duoi dinh vong).
+    float downward = smoothstep(0.5, -0.35, normal.y);
+    float archBand = smoothstep(2.35, 1.55, vWorldPosition.y);
+    float stain = uArchStain * downward * archBand *
+                  smoothstep(0.32, 0.66, large);
+    stain = clamp(stain, 0.0, 1.0);
+    albedo *= 1.0 - 0.50 * stain;
+    roughness = mix(roughness, 0.90, stain);
+
+    applyMoss(albedo, roughness, normal,
+              (large - 0.30) * 1.1 + (mid - 0.5) * 0.8 + 0.45);
+}
+
+// Da hoc bo ke: khong dung luoi o. fBm tan so cao (~3.4 vong/m, o ~0.3 m)
+// cho be mat lo'm chom khong deu; sac do tung khoi da da bake trong builder.
+void shadeRubble(inout vec3 albedo, inout float roughness, vec3 normal,
+                 float distanceToCamera) {
+    float rubble = valueNoise2(planarCoords(vWorldPosition, normal) * 3.4);
+    float mid = hashPosition(vWorldPosition * 11.0);
+    float detail = 1.0 - smoothstep(16.0, 40.0, distanceToCamera);
+    albedo *= 1.0 + (rubble - 0.30) * 0.62 * clamp(uRubbleContrast, 0.0, 1.0);
+    albedo *= 1.0 + (mid - 0.5) * 0.26 * detail;
+    roughness = clamp(roughness + (0.5 - rubble) * 0.35, 0.04, 1.0);
+    applyMoss(albedo, roughness, normal, rubble + (mid - 0.5) * 0.5);
+}
+
+void shadeRedWall(inout vec3 albedo, inout float roughness,
+                  float distanceToCamera) {
+    float bloomNoise = valueNoise2(vWorldPosition.xy * 1.6);
+    // Voi do nhat hon: dich sang do-cam nhat (linear).
+    albedo = mix(albedo, vec3(0.50, 0.19, 0.10), 0.30);
+    albedo *= 1.0 + (bloomNoise - 0.44) * 0.30;
+    // Mang voa trang bong troc: tan so thap (1.6 vong/m) de mang loang rong,
+    // nguong cao de chi ~15-20 % dien tich bi bong.
+    float lime = smoothstep(0.62, 0.82, valueNoise2(vWorldPosition.xy * 1.6));
+    lime = clamp(lime * uRedWallBloom, 0.0, 1.0);
+    albedo = mix(albedo, vec3(0.40, 0.35, 0.27), lime * 0.55);
+    // Chan tuong dam hon (hoi am), do dan tu 1.15 m len 2.6 m.
+    float foot = smoothstep(2.60, 1.15, vWorldPosition.y);
+    albedo *= 1.0 - 0.30 * foot;
+    roughness = clamp(roughness + lime * 0.06, 0.04, 1.0);
+}
+
+// Ngói am duong: hang ngói bam huong doc mai. Dung he truc tai fragment:
+// ridge = truc X (nha chay doc cau), downSlope = cross(ridge, normal) nam
+// trong mat mai, alongRidge = cross(normal, downSlope). Toa do (u,v) chieu
+// xuong mat phang mai nen hang ngói song song bo noc va chay xuong diem mai.
+void shadeRoofTile(inout vec3 albedo, inout float roughness, vec3 normal,
+                   float distanceToCamera) {
+    // Bo noc chay doc truc X nen cross(X, normal) = (0, -n.z, n.y) la vector
+    // doc mai; bo qua thanh phan x nho cua phap tuyen de bot mot phep
+    // cross + normalize. u chay doc bo noc, v chay tu bo noc xuong diem mai.
+    vec3 downSlope = normalize(vec3(0.0, -normal.z, normal.y));
+    float u = vWorldPosition.x / 0.30;
+    float v = dot(vWorldPosition, downSlope) / 0.17;
+    vec2 cell = vec2(floor(u), floor(v));
+    cell.x += mod(cell.y, 2.0) * 0.5;  // so le nhu ngói am duong
+    float tone = hashPosition(vec3(cell, 3.7));
+    float fade = 1.0 - smoothstep(14.0, 40.0, distanceToCamera);
+    albedo *= mix(1.0, 0.86 + 0.28 * tone, fade);
+    float mossTile = step(tone, 0.12) * uMossAmount;
+    albedo = mix(albedo, vec3(0.060, 0.080, 0.030), mossTile * 0.55 * fade);
+    roughness = clamp(roughness + (tone - 0.5) * 0.08, 0.04, 1.0);
+}
+
+// Gom bo noc (H07): khong dung luoi ngói, chi men xam-nau loang.
+void shadeCeramic(inout vec3 albedo, inout float roughness,
+                  float distanceToCamera) {
+    float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
+    albedo = mix(albedo, vec3(luma) * vec3(0.94, 0.89, 0.78), 0.45);
+    float blotch = valueNoise2(vWorldPosition.xy * 1.4);
+    albedo *= 1.0 + (blotch - 0.5) * 0.24;
+    albedo *= 0.95 + 0.10 * hashPosition(vWorldPosition * 0.7);
+    roughness = clamp(roughness + (blotch - 0.5) * 0.16, 0.30, 1.0);
+}
+
+// Go: van doc truc bang cach nen manh x/z va keo dai y.
+void shadeWood(inout vec3 albedo, inout float roughness, vec3 normal,
+               float distanceToCamera) {
+    float fade = 1.0 - smoothstep(16.0, 40.0, distanceToCamera);
+    float grain = valueNoise2(
+        planarCoords(vWorldPosition, normal) * vec2(7.0, 0.55));
+    float band = abs(fract(grain * 5.0) - 0.5) * 2.0;
+    albedo *= 1.0 - 0.22 * band * fade;
+    albedo *= 0.94 + 0.12 * smoothstep(-0.2, 1.4, vWorldPosition.y);
+    roughness = clamp(roughness + 0.10 * band, 0.04, 1.0);
+}
+
+// Bump gia: dao ham cua fBm theo hai tiep tuyen (2 lan lay mau them, e=1.2 cm),
+// lech phap tuyen theo gradient. Khong dung normal map.
+vec3 perturbNormal(vec3 normal, vec3 position, float strength, float fade) {
+    vec3 reference =
+        abs(normal.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 tangent = normalize(cross(reference, normal));
+    vec3 bitangent = cross(normal, tangent);
+    const float probe = 0.012;
+    float base = fbmNoise(position * 5.5, 1);
+    float alongT = fbmNoise((position + tangent * probe) * 5.5, 1);
+    float alongB = fbmNoise((position + bitangent * probe) * 5.5, 1);
+    vec3 gradient = (alongT - base) / probe * tangent +
+                    (alongB - base) / probe * bitangent;
+    return normalize(normal - strength * gradient * fade);
 }
 
 float calculateShadow(vec3 normal, float normalLight) {
@@ -207,7 +390,37 @@ void main() {
     vec3 albedo = max(vColor, vec3(0.0));
     float metallic = clamp(uMetallic, 0.0, 1.0);
     float roughness = clamp(uRoughness, 0.04, 1.0);
-    float surfaceGrain = valueNoise(vWorldPosition * 0.75);
+    if (uMaterialEnabled != 0 && uMaterialClass > 0) {
+        float materialDistance = distance(uCameraPosition, vWorldPosition);
+        if (uMaterialClass == 1) {
+            shadeStone(albedo, roughness, normal, materialDistance);
+        } else if (uMaterialClass == 2) {
+            shadeRubble(albedo, roughness, normal, materialDistance);
+        } else if (uMaterialClass == 3) {
+            shadeRedWall(albedo, roughness, materialDistance);
+        } else if (uMaterialClass == 4) {
+            shadeRoofTile(albedo, roughness, normal, materialDistance);
+        } else if (uMaterialClass == 5) {
+            shadeCeramic(albedo, roughness, materialDistance);
+        } else if (uMaterialClass == 6) {
+            shadeWood(albedo, roughness, normal, materialDistance);
+        }
+        if (uBumpStrength > 0.0001) {
+            // Bump chi co y nghia khi nhin gan; tat han sau 18 m de tiet kiem
+            // fragment (da do FPS: xem phase3_report.md).
+            float bumpFade =
+                1.0 - smoothstep(5.0, 18.0, materialDistance);
+            normal = perturbNormal(normal, vWorldPosition, uBumpStrength,
+                                   bumpFade);
+            normalLight = max(dot(normal, light), 0.0);
+        }
+    }
+    // Lop Generic van dung hat min chung; cac lop procedural da co noise rieng
+    // nen bo hat nay de tiet kiem mot lan valueNoise moi fragment.
+    float surfaceGrain = 0.5;
+    if (uMaterialEnabled == 0 || uMaterialClass == 0) {
+        surfaceGrain = valueNoise(vWorldPosition * 0.75);
+    }
     float textureWeight = mix(0.05, 0.13, roughness) *
                           (1.0 - 0.65 * metallic);
     albedo *= 1.0 + (surfaceGrain - 0.5) * textureWeight;

@@ -52,6 +52,7 @@ private:
                                    std::nullopt);
     void captureShadowFactorDebug(std::size_t viewpointIndex,
                                   const std::string& name);
+    void captureMaterialComparison();
     void capturePendingFrame(float restoreAspectRatio);
     bool ensureCaptureFramebuffer();
     void destroyCaptureFramebuffer();
@@ -105,6 +106,14 @@ private:
     float m_shadowBias = 1.0f;
     float m_fogDensity = 0.0025f;
     float m_exposure = 0.0f;
+    bool m_proceduralEnabled = true;
+    float m_mossAmount = 1.0f;
+    float m_redWallBloom = 1.0f;
+    float m_archStain = 1.0f;
+    float m_bumpStrength = 0.06f;
+    float m_rubbleContrast = 1.0f;
+    bool m_materialCaptureActive = false;
+    int m_materialCaptureStep = 0;
     float m_moveSpeed = 36.0f;
     glm::vec3 m_uiMovement{0.0f};
     std::optional<std::size_t> m_selectedPartIndex;
