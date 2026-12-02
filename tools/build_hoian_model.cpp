@@ -1070,11 +1070,12 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
             float z = side * 1.50f;
             // GĐ 2: bo 4 tam tuong ho vo phang lo lung o day; tuong do nay
             // duoc dung lien khoi da trong H01_Masonry.
-            // Tuong hoi voi do 2 ben gian cong dau cau (theo anh tham chieu)
-            gate.box({s * 7.72f, 2.35f, side * 1.50f}, {2.44f, 2.40f, 0.20f}, C_LIME_RED);
-            cornice(gate, s * 7.72f, 1.24f, side * 1.50f, 2.44f, 0.20f, tint(C_LIME_RED, 0.86f));
-            // Hai tru cong mat truoc (chua loi di rong o giua)
-            gate.box({s * 8.92f, 2.28f, side * 1.13f}, {0.39f, 2.30f, 0.92f}, C_LIME_RED);
+            // Tuong hoi voi do 2 ben gian cong dau cau: cao cham mep mai va dung o x=+-8.725 de khong de mat tru cong
+            gate.box({s * 7.588f, 2.53f, side * 1.50f}, {2.275f, 2.66f, 0.20f}, C_LIME_RED);
+            cornice(gate, s * 7.588f, 1.24f, side * 1.50f, 2.275f, 0.20f, tint(C_LIME_RED, 0.86f));
+            gate.box({s * 7.588f, 3.84f, side * 1.55f}, {2.32f, 0.09f, 0.28f}, C_WALL_WHITE);
+            // Hai tru cong mat truoc (chua loi di rong o giua, cao cham mep mai)
+            gate.box({s * 8.92f, 2.495f, side * 1.13f}, {0.39f, 2.73f, 0.92f}, C_LIME_RED);
             cornice(gate, s * 8.92f, 1.24f, side * 1.13f, 0.39f, 0.92f, tint(C_LIME_RED, 0.86f));
 
             float stele_x = s * 7.95f;
@@ -1097,7 +1098,7 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
                 }
             }
         }
-        gate.box({s * 8.92f, 3.48f, 0}, {0.46f, 0.18f, 3.26f}, tint(C_LIME_RED, 0.91f));
+        gate.box({s * 8.92f, 3.77f, 0}, {0.46f, 0.18f, 3.26f}, tint(C_LIME_RED, 0.91f));
 
         float sx = s * 7.44f;
         float sy = floor_y(sx);
@@ -1144,6 +1145,47 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
     Mesh& glaze = scene["H07_Ceramics"];
     Mesh& frame = scene["H03_Timber"];
 
+    auto emitTopFace = [](Mesh& m, std::vector<Vec3> pts, const Color& c) {
+        if (pts.size() >= 3 && cross(pts[1] - pts[0], pts[2] - pts[0]).y < 0.0f) {
+            std::reverse(pts.begin(), pts.end());
+        }
+        m.face(pts, c);
+    };
+
+    auto emitTilePair = [&](float uMid, float v0, float v1, float pitch,
+                            const auto& mapPt, const auto& evalH) {
+        bool is_old = dist(rng) < old_tile_ratio;
+        Color tile_base = is_old ? (dist(rng) < 0.25f ? C_TILE_MOSS : C_TILE_OLD) : C_TILE_NEW;
+        Color tile_col = varied(tile_base, 0.045f);
+        for (bool cap : {false, true}) {
+            float mid = uMid + (cap ? pitch * 0.5f : 0.0f);
+            float radius = pitch * (cap ? 0.23f : 0.52f);
+            float lift = cap ? 0.035f : 0.02f;
+            std::vector<std::vector<Vec3>> stations;
+            for (const auto& step_info : {std::make_pair(v0, 0.012f), std::make_pair(v1, 0.0f)}) {
+                float v = step_info.first;
+                float step = step_info.second;
+                std::vector<Vec3> ring;
+                for (int k = 0; k < 5; ++k) {
+                    float ang = kPi * k / 4.0f;
+                    float u = mid - radius * std::cos(ang);
+                    float rise = radius * std::sin(ang) * (cap ? 1.0f : -0.41f);
+                    ring.push_back(mapPt(u, v, evalH(u, v) + lift + rise + step));
+                }
+                stations.push_back(ring);
+            }
+            for (int k = 0; k < 4; ++k) {
+                emitTopFace(tiles, {stations[0][k], stations[0][k + 1], stations[1][k + 1], stations[1][k]},
+                            cap ? tint(tile_col, 1.09f) : tile_col);
+            }
+            const auto& lip = stations[1];
+            for (int k = 0; k < 4; ++k) {
+                Vec3 p = lip[k], q = lip[k + 1];
+                tiles.face({p, q, {q.x, q.y - 0.023f, q.z}, {p.x, p.y - 0.023f, p.z}}, tint(tile_col, 0.82f));
+            }
+        }
+    };
+
     auto build_roof = [&](float cx, float cz, float length, float span, float crest, bool rot = false, bool central = false) {
         auto point = [&](float a, float b, float y) -> Vec3 {
             return rot ? Vec3(cx + b, y, cz + a) : Vec3(cx + a, y, cz + b);
@@ -1170,42 +1212,9 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
             for (int i = 0; i < rows; ++i) {
                 float a = -half + (i + 0.5f) * pitch;
                 for (int j = 0; j < courses; ++j) {
-                    float b0 = span * j / courses;
-                    float b1 = span * (j + 1) / courses + 0.016f;
-                    bool is_old = dist(rng) < old_tile_ratio;
-                    Color tile_base = is_old ? (dist(rng) < 0.25f ? C_TILE_MOSS : C_TILE_OLD) : C_TILE_NEW;
-                    Color tile_col = varied(tile_base, 0.045f);
-
-                    for (bool cap : {false, true}) {
-                        float mid = a + (cap ? pitch * 0.5f : 0.0f);
-                        float radius = pitch * (cap ? 0.23f : 0.52f);
-                        float lift = cap ? 0.035f : 0.02f;
-                        std::vector<std::vector<Vec3>> stations;
-                        for (const auto& step_info : {std::make_pair(b0, 0.012f), std::make_pair(b1, 0.0f)}) {
-                            float b = step_info.first;
-                            float step = step_info.second;
-                            std::vector<Vec3> ring;
-                            for (int k = 0; k < 5; ++k) {
-                                float ang = kPi * k / 4.0f;
-                                float ax = mid - radius * std::cos(ang);
-                                float rise = radius * std::sin(ang) * (cap ? 1.0f : -0.41f);
-                                ring.push_back(point(ax, s * b, height(ax, b) + lift + rise + step));
-                            }
-                            stations.push_back(ring);
-                        }
-                        for (int k = 0; k < 4; ++k) {
-                            std::vector<Vec3> pts = {stations[0][k], stations[0][k + 1], stations[1][k + 1], stations[1][k]};
-                            if ((s == 1.0f && !rot) || (s == -1.0f && rot)) {
-                                std::reverse(pts.begin(), pts.end());
-                            }
-                            tiles.face(pts, cap ? tint(tile_col, 1.09f) : tile_col);
-                        }
-                        const auto& lip = stations[1];
-                        for (int k = 0; k < 4; ++k) {
-                            Vec3 p = lip[k], q = lip[k + 1];
-                            tiles.face({p, q, {q.x, q.y - 0.023f, q.z}, {p.x, p.y - 0.023f, p.z}}, tint(tile_col, 0.82f));
-                        }
-                    }
+                    float b0 = s * span * j / courses;
+                    float b1 = s * (span * (j + 1) / courses + 0.016f);
+                    emitTilePair(a, b0, b1, pitch, point, height);
                 }
                 if (i % 2 == 0) {
                     Vec3 pos = point(a, s * span, height(a, span) - 0.018f);
@@ -1275,12 +1284,168 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
         }
     };
 
+    // Mai 4 mai doc (tu dien) cong am duong + bo chay cheo goc cho 2 dau cau & phan sau mieu
+    auto build_hipped_roof = [&](float cx, float cz, float spanA, float spanB,
+                                 float ridgeHalfNeg, float ridgeHalfPos,
+                                 float crest, float drop, bool rot = true) {
+        auto point = [&](float a, float b, float y) -> Vec3 {
+            return rot ? Vec3(cx + b, y, cz + a) : Vec3(cx + a, y, cz + b);
+        };
+        auto height = [&](float a, float b) -> float {
+            float u = std::abs(b) / spanB;
+            float v = 0.0f;
+            if (a < -ridgeHalfNeg) {
+                v = (-ridgeHalfNeg - a) / std::max(0.01f, spanA - ridgeHalfNeg);
+            } else if (a > ridgeHalfPos) {
+                v = (a - ridgeHalfPos) / std::max(0.01f, spanA - ridgeHalfPos);
+            }
+            float t = std::clamp(std::max(u, v), 0.0f, 1.0f);
+            return crest - drop * (1.30f * t - 0.30f * t * t) + 0.06f * std::pow(std::abs(a) / spanA, 4.0f);
+        };
+
+        // 2 mai ben chinh (doc theo +-B) cat hinh thang theo duong bo chay
+        for (float s : {-1.0f, 1.0f}) {
+            for (int m = 0; m < 8; ++m) {
+                float u0 = m / 8.0f, u1 = (m + 1) / 8.0f;
+                float b0 = s * spanB * u0, b1 = s * spanB * u1;
+                float aLo0 = -ridgeHalfNeg - (spanA - ridgeHalfNeg) * u0;
+                float aHi0 =  ridgeHalfPos + (spanA - ridgeHalfPos) * u0;
+                float aLo1 = -ridgeHalfNeg - (spanA - ridgeHalfNeg) * u1;
+                float aHi1 =  ridgeHalfPos + (spanA - ridgeHalfPos) * u1;
+                emitTopFace(frame, {point(aLo0, b0, height(aLo0, b0) - 0.09f),
+                                    point(aHi0, b0, height(aHi0, b0) - 0.09f),
+                                    point(aHi1, b1, height(aHi1, b1) - 0.09f),
+                                    point(aLo1, b1, height(aLo1, b1) - 0.09f)}, C_WOOD_DARK);
+            }
+
+            int rows = std::max(4, static_cast<int>(std::round(2.0f * spanA / 0.166f)));
+            float pitch = 2.0f * spanA / rows;
+            int courses = 9;
+            for (int j = 0; j < courses; ++j) {
+                float uMid = (j + 0.5f) / courses;
+                float aMin = -ridgeHalfNeg - (spanA - ridgeHalfNeg) * uMid;
+                float aMax =  ridgeHalfPos + (spanA - ridgeHalfPos) * uMid;
+                float b0 = s * spanB * j / courses;
+                float b1 = s * (spanB * (j + 1) / courses + 0.016f);
+                for (int i = 0; i < rows; ++i) {
+                    float a = -spanA + (i + 0.5f) * pitch;
+                    if (a >= aMin - 0.03f && a <= aMax + 0.03f) {
+                        emitTilePair(a, b0, b1, pitch, point, height);
+                    }
+                }
+            }
+            for (int i = 0; i < 12; ++i) {
+                float a = -spanA + 2.0f * spanA * i / 12.0f;
+                float aa = a + 2.0f * spanA / 12.0f;
+                frame.rod(point(a, s * spanB, height(a, spanB) - 0.096f),
+                          point(aa, s * spanB, height(aa, spanB) - 0.096f), 0.068f, C_WOOD_OLD, 4);
+            }
+        }
+
+        // 2 mai hoi tam giac (doc theo +-A) va bo chay cheo goc
+        auto mapEndPt = [&](float u, float v, float y) -> Vec3 { return point(v, u, y); };
+        auto evalEndH = [&](float u, float v) -> float { return height(v, u); };
+        for (float e : {-1.0f, 1.0f}) {
+            float rHalf = (e < 0.0f) ? ridgeHalfNeg : ridgeHalfPos;
+            float hipLen = spanA - rHalf;
+            if (hipLen < 0.05f) continue;
+
+            for (int m = 0; m < 8; ++m) {
+                float v0 = m / 8.0f, v1 = (m + 1) / 8.0f;
+                float a0 = e * (rHalf + hipLen * v0), a1 = e * (rHalf + hipLen * v1);
+                float b0 = spanB * v0, b1 = spanB * v1;
+                emitTopFace(frame, {point(a0, -b0, height(a0, -b0) - 0.09f),
+                                    point(a0,  b0, height(a0,  b0) - 0.09f),
+                                    point(a1,  b1, height(a1,  b1) - 0.09f),
+                                    point(a1, -b1, height(a1, -b1) - 0.09f)}, C_WOOD_DARK);
+            }
+
+            int cols = std::max(4, static_cast<int>(std::round(2.0f * spanB / 0.166f)));
+            float pitchB = 2.0f * spanB / cols;
+            int coursesEnd = std::max(4, static_cast<int>(std::round(hipLen / 0.21f)));
+            for (int j = 0; j < coursesEnd; ++j) {
+                float vMid = (j + 0.5f) / coursesEnd;
+                float bLimit = spanB * vMid;
+                float a0 = e * (rHalf + hipLen * j / coursesEnd);
+                float a1 = e * (rHalf + hipLen * (j + 1) / coursesEnd + 0.016f);
+                for (int i = 0; i < cols; ++i) {
+                    float b = -spanB + (i + 0.5f) * pitchB;
+                    if (std::abs(b) <= bLimit + 0.03f) {
+                        emitTilePair(b, a0, a1, pitchB, mapEndPt, evalEndH);
+                    }
+                }
+            }
+            for (int i = 0; i < 10; ++i) {
+                float b = -spanB + 2.0f * spanB * i / 10.0f;
+                float bb = b + 2.0f * spanB / 10.0f;
+                frame.rod(point(e * spanA, b, height(e * spanA, b) - 0.096f),
+                          point(e * spanA, bb, height(e * spanA, bb) - 0.096f), 0.068f, C_WOOD_OLD, 4);
+            }
+
+            // Bo chay cheo tu 2 dau bo noc xuong 4 goc mai + dao mai venh nhe
+            for (float sb : {-1.0f, 1.0f}) {
+                const int segs = 10;
+                for (int i = 0; i < segs; ++i) {
+                    float t0 = i / static_cast<float>(segs), t1 = (i + 1) / static_cast<float>(segs);
+                    float a0 = e * (rHalf + hipLen * t0), b0 = sb * spanB * t0;
+                    float a1 = e * (rHalf + hipLen * t1), b1 = sb * spanB * t1;
+                    float y0 = height(a0, b0) + 0.075f + 0.07f * std::pow(t0, 6.0f);
+                    float y1 = height(a1, b1) + 0.075f + 0.07f * std::pow(t1, 6.0f);
+                    glaze.rod(point(a0, b0, y0), point(a1, b1, y1), 0.068f, C_PORCELAIN, 8);
+                    glaze.rod(point(a0, b0, y0 + 0.055f), point(a1, b1, y1 + 0.055f), 0.032f, C_COBALT, 6);
+                }
+                Vec3 tip = point(e * spanA, sb * spanB, height(e * spanA, sb * spanB) + 0.145f);
+                glaze.rod(tip, point(e * (spanA + 0.10f), sb * (spanB + 0.10f), tip.y + 0.11f), 0.045f, C_PORCELAIN, 6, 0.015f);
+            }
+        }
+
+        // Bo noc tren dinh
+        float ridgeLen = ridgeHalfNeg + ridgeHalfPos;
+        float maxHalf = std::max(0.5f, std::max(ridgeHalfNeg, ridgeHalfPos));
+        auto crown = [&](float a) -> float {
+            float edge = (a < 0.0f) ? (-a / maxHalf) : (a / maxHalf);
+            return height(a, 0) + 0.095f + 0.14f * std::pow(std::min(1.0f, edge), 6.0f);
+        };
+        const int rSegs = std::max(12, static_cast<int>(std::round(ridgeLen / 0.14f)));
+        for (int i = 0; i < rSegs; ++i) {
+            float a = -ridgeHalfNeg + ridgeLen * i / rSegs;
+            float aa = -ridgeHalfNeg + ridgeLen * (i + 1) / rSegs;
+            for (const auto& item : {std::make_tuple(0.0f, 0.095f, C_PORCELAIN),
+                                     std::make_tuple(0.080f, 0.046f, C_COBALT),
+                                     std::make_tuple(-0.060f, 0.035f, C_LIME_RED)}) {
+                float h = std::get<0>(item), r = std::get<1>(item);
+                Color c = std::get<2>(item);
+                glaze.rod(point(a, 0, crown(a) + h), point(aa, 0, crown(aa) + h), r, c, 8);
+            }
+        }
+        // Hoa van nho o giua & 2 dau bo noc (gon va dung ty le anh that)
+        float midAnchor = 0.5f * (ridgeHalfPos - ridgeHalfNeg);
+        for (float anchor : {-ridgeHalfNeg + 0.12f, midAnchor, ridgeHalfPos - 0.12f}) {
+            float y = crown(anchor) + 0.10f;
+            for (float side : {-1.0f, 1.0f}) {
+                std::vector<Vec3> pts;
+                for (int i = 0; i < 12; ++i) {
+                    float t = i / 11.0f;
+                    float a = anchor + side * (0.02f + 0.30f * t);
+                    float h = y + 0.04f + 0.15f * std::sin(t * kPi * 1.35f) + 0.11f * t;
+                    pts.push_back(point(a, 0, h));
+                }
+                glaze.path(pts, 0.030f, C_PORCELAIN);
+                std::vector<Vec3> raisedPts;
+                for (const auto& pt : pts) raisedPts.push_back({pt.x, pt.y + 0.018f, pt.z});
+                glaze.path(raisedPts, 0.018f, C_COBALT);
+            }
+            glaze.rod(point(anchor, 0.08f, y + 0.13f), point(anchor, 0.11f, y + 0.13f), 0.075f, C_PORCELAIN, 14);
+            glaze.rod(point(anchor, 0.10f, y + 0.13f), point(anchor, 0.12f, y + 0.13f), 0.048f, C_COBALT, 14);
+        }
+    };
+
     build_roof(0, 0, 4.6f, 2.16f, 5.24f, false, true);
     for (float side : {-1.0f, 1.0f}) {
         build_roof(side * 4.43f, 0, 4.26f, 2.11f, 5.05f);
-        build_roof(side * 7.89f, 0, 4.65f, 1.53f, 4.84f, true);
+        build_hipped_roof(side * 7.89f, 0, 2.11f, 1.56f, 1.05f, 1.05f, 4.92f, 1.01f, true);
     }
-    build_roof(0, -3.91f, 5.48f, 2.38f, 5.30f, true);
+    build_hipped_roof(0, -3.91f, 2.74f, 2.38f, 1.55f, 2.74f, 5.30f, 1.14f, true);
 
     // -------------------------------------------------------------------------
     // H08_Shrine: Bac De Tran Vu Shrine, screen & authentic shallow interior
