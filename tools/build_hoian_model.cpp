@@ -962,22 +962,8 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
         }
     }
 
-    // --- Tuong ho vo cua nha bo ke ben phai ---------------------------------
-    // Theo anh that: day la buc tuong dung tren mat quay, lui ve sau mat cau
-    // chu khong dinh vao mo da; chan tuong la chan da cuoi. Ben trai khong co
-    // mang tuong do nao gan voi cau.
-    {
-        const float wallBase = 1.15f;
-        const float wallZ = 3.40f;
-        piers.box({10.70f, 0.5f * (wallBase + 4.98f), wallZ},
-                  {4.20f, 4.98f - wallBase, 0.50f}, varied(C_LIME_RED, 0.04f));
-        // chan da cuoi + chi tuong
-        for (int i = 0; i < 18; ++i) {
-            piers.box({8.75f + i * 0.235f, wallBase + 0.28f, wallZ},
-                      {0.24f, 0.56f, 0.56f}, varied(Color(122, 116, 100), 0.10f));
-        }
-        piers.box({10.70f, 4.99f, wallZ}, {4.32f, 0.14f, 0.60f}, tint(C_LIME_RED, 1.10f));
-    }
+    // Bo buc tuong do roi o x=10.70, z=3.40 de mo thong loi di dau cau +X
+    // va bo sung tuong ben cua 2 gian cong trong H05_Portals giong anh tham chieu.
 
     // -------------------------------------------------------------------------
     // H02_Deck: Arched timber deck planks & under-deck joists
@@ -1030,8 +1016,10 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
                 timber.rod({x - 0.078f, y + 2.23f, s * 1.42f}, {x + 0.15f, y + 2.23f, s * 1.42f}, 0.024f, C_WOOD_NEW, 12);
             }
         }
-        for (float sign : {-1.0f, 1.0f}) {
-            timber.rod({x, y + 2.49f, sign * 1.55f}, {x, y + 3.10f, 0}, 0.092f, C_WOOD_OLD, 4);
+        if (i > 0 && i < 7) {
+            for (float sign : {-1.0f, 1.0f}) {
+                timber.rod({x, y + 2.49f, sign * 1.55f}, {x, y + 3.10f, 0}, 0.092f, C_WOOD_OLD, 4);
+            }
         }
         if (i < 7) {
             float nx = xs[i + 1];
@@ -1039,9 +1027,13 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
             for (float s : {-1.0f, 1.0f}) {
                 float z = 1.44f * s;
                 timber.rod({x, y + 2.38f, z}, {nx, ny + 2.38f, z}, 0.112f, C_WOOD_OLD, 4);
-                timber.rod({x, y + 2.85f, z * 0.5f}, {nx, ny + 2.85f, z * 0.5f}, 0.088f, C_WOOD_OLD, 4);
+                if (i > 0 && i < 6) {
+                    timber.rod({x, y + 2.85f, z * 0.5f}, {nx, ny + 2.85f, z * 0.5f}, 0.088f, C_WOOD_OLD, 4);
+                }
             }
-            timber.rod({x, y + 3.12f, 0}, {nx, ny + 3.12f, 0}, 0.095f, C_WOOD_OLD, 6);
+            if (i > 0 && i < 6) {
+                timber.rod({x, y + 3.12f, 0}, {nx, ny + 3.12f, 0}, 0.095f, C_WOOD_OLD, 6);
+            }
         }
     }
 
@@ -1078,6 +1070,10 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
             float z = side * 1.50f;
             // GĐ 2: bo 4 tam tuong ho vo phang lo lung o day; tuong do nay
             // duoc dung lien khoi da trong H01_Masonry.
+            // Tuong hoi voi do 2 ben gian cong dau cau (theo anh tham chieu)
+            gate.box({s * 7.72f, 2.35f, side * 1.50f}, {2.44f, 2.40f, 0.20f}, C_LIME_RED);
+            cornice(gate, s * 7.72f, 1.24f, side * 1.50f, 2.44f, 0.20f, tint(C_LIME_RED, 0.86f));
+            // Hai tru cong mat truoc (chua loi di rong o giua)
             gate.box({s * 8.92f, 2.28f, side * 1.13f}, {0.39f, 2.30f, 0.92f}, C_LIME_RED);
             cornice(gate, s * 8.92f, 1.24f, side * 1.13f, 0.39f, 0.92f, tint(C_LIME_RED, 0.86f));
 
@@ -1411,62 +1407,61 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
         }
     }
 
-    landing(bank);
+    // Bo cau thang duoi song (landing) vi anh tham chieu khong co cau thang nay.
     bank.box({0, 1.01f, 19.1f}, {15.4f, 0.31f, 5.6f}, Color(164, 157, 136));
     for (int k = 0; k < 22; ++k) {
         bank.box({-7.55f + 0.72f * k, 1.165f, 16.42f}, {0.707f, 0.09f, 0.30f}, varied(C_WALL_WHITE));
     }
 
-    for (float s : {-1.0f, 1.0f}) {
-        for (int j = 1; j <= 3; ++j) {
-            float bx = s * (12.4f + (j % 2) * 3.0f);
-            float bz = -5.0f - j * 5.8f;
-            float w = 4.6f, d = 4.2f;
-            float h = randUniform(3.4f, 5.1f);
-            Color c = varied(Color(187, 151, 92), 0.15f);
-            town.box({bx, 1.16f + h * 0.5f, bz}, {w, h, d}, c);
-            for (float side : {-1.0f, 1.0f}) {
-                town.face({{bx - w * 0.58f, 1.16f + h, bz + side * d * 0.57f},
-                           {bx + w * 0.58f, 1.16f + h, bz + side * d * 0.57f},
-                           {bx + w * 0.58f, 2.32f + h, bz},
-                           {bx - w * 0.58f, 2.32f + h, bz}}, varied(Color(124, 94, 78)));
-            }
-            for (float xx : {-1.2f, 0.0f, 1.2f}) {
-                town.box({bx + xx, 2.39f, bz + d * 0.5f + 0.02f}, {0.73f, 2.34f, 0.07f}, varied(Color(72, 76, 61)));
-                for (int b = 0; b < 8; ++b) {
-                    town.box({bx + xx, 2.08f + 0.125f * b, bz + d * 0.5f + 0.067f}, {0.62f, 0.039f, 0.04f}, C_WOOD_DARK);
-                }
-            }
-        }
-    }
-
     const Color facade_colors[4] = {
         Color(198, 163, 103), Color(183, 148, 97), Color(201, 181, 135), Color(169, 147, 106)
     };
-    for (int end_sign : {-1, 1}) {
-        for (int side_sign : {-1, 1}) {
-            const float distances[3] = {12.4f, 17.35f, 22.3f};
-            for (int i = 0; i < 3; ++i) {
-                float frontage = (i != 1) ? 4.6f : 4.95f;
-                add_shophouse(town, end_sign * distances[i], side_sign * (3.35f + 0.24f * ((i + end_sign + 3) % 3)),
-                              -static_cast<float>(side_sign), frontage, 3.0f + 0.28f * ((i + side_sign + 3) % 3),
-                              facade_colors[(i + side_sign + end_sign + 8) % 4]);
-            }
+    const Color C_HOUSE_YELLOW(226, 178, 58);
+
+    // Mieu phu nho ben trai mieu chinh (-X/-Z, ngay sat goc kenh trong anh chup tu tren cao)
+    {
+        float ax = -7.6f, az = -4.2f, aw = 2.2f, ad = 2.2f, ah = 2.0f;
+        town.box({ax, 1.15f + ah * 0.5f, az}, {aw, ah, ad}, Color(210, 198, 168));
+        for (float s : {-1.0f, 1.0f}) {
+            town.face({{ax - aw * 0.60f, 1.15f + ah, az + s * ad * 0.60f},
+                       {ax + aw * 0.60f, 1.15f + ah, az + s * ad * 0.60f},
+                       {ax + aw * 0.60f, 1.15f + ah + 0.75f, az},
+                       {ax - aw * 0.60f, 1.15f + ah + 0.75f, az}}, Color(138, 89, 64));
         }
-        add_shophouse(town, end_sign * 27.0f, end_sign * 0.62f, -static_cast<float>(end_sign), 6.1f, 3.9f,
-                      facade_colors[1 + (end_sign > 0 ? 1 : 0)], true);
     }
 
+    // Dau cau ben phai (+X): truc duong rong doc theo bo kenh (x = 6.5..14.5),
+    // day nha pho nam phia dong con duong (x >= 15.0) quay mat ve phia kenh (turn=true, facing=-1).
+    add_shophouse(town, 16.0f,  5.4f, -1.0f, 5.6f, 4.2f, C_HOUSE_YELLOW, true);
+    add_shophouse(town, 16.5f, 11.4f, -1.0f, 5.6f, 4.8f, C_HOUSE_YELLOW, true);
+    add_shophouse(town, 22.8f,  6.2f, -1.0f, 6.0f, 4.0f, facade_colors[0], true);
+
+    add_shophouse(town, 16.2f,  -6.4f, -1.0f, 6.2f, 5.0f, C_HOUSE_YELLOW, true);
+    add_shophouse(town, 16.2f, -12.6f, -1.0f, 5.6f, 4.0f, facade_colors[2], true);
+    add_shophouse(town, 16.2f, -18.5f, -1.0f, 5.6f, 4.3f, facade_colors[1], true);
+    add_shophouse(town, 22.8f,  -7.2f, -1.0f, 5.8f, 4.1f, facade_colors[3], true);
+
+    // Dau cau ben trai (-X): con duong di thang ra tu dau cau (z = -2.4..+2.4),
+    // hai day nha sat duong o ca hai phia (+Z va -Z) va sat bo kenh (|x| >= 7.1).
+    add_shophouse(town, -10.5f,  3.6f, -1.0f, 6.4f, 4.6f, C_HOUSE_YELLOW, false);
+    add_shophouse(town, -16.6f,  3.6f, -1.0f, 5.4f, 3.8f, facade_colors[0], false);
+    add_shophouse(town, -22.2f,  3.6f, -1.0f, 5.4f, 4.2f, facade_colors[2], false);
+    add_shophouse(town, -11.8f, 11.8f,  1.0f, 5.4f, 3.8f, facade_colors[1], true);
+
+    add_shophouse(town, -13.5f,  -3.6f, 1.0f, 6.0f, 4.5f, facade_colors[2], false);
+    add_shophouse(town, -19.4f,  -3.6f, 1.0f, 5.4f, 3.9f, facade_colors[0], false);
+    add_shophouse(town, -13.5f, -14.2f, 1.0f, 6.0f, 4.8f, C_HOUSE_YELLOW, false);
+    add_shophouse(town, -19.6f, -14.2f, 1.0f, 5.6f, 4.0f, facade_colors[3], false);
+    add_shophouse(town, -13.8f, -21.0f, 1.0f, 5.6f, 4.1f, facade_colors[1], false);
+
     Mesh& trees = scene["ENV_Foliage"];
-    for (int i = 0; i < 28; ++i) {
-        float tx = randChoice(-1, 1) * randUniform(8.7f, 25.0f);
-        float tz = randUniform(-32.0f, -7.0f);
-        float th = randUniform(3.5f, 7.5f);
-        trees.rod({tx, 1.0f, tz}, {tx, th, tz}, 0.13f, C_WOOD_DARK, 7, 0.065f);
+    auto add_tree = [&](float tx, float tz, float th, float canopyR) {
+        if (std::abs(tx) < 7.2f) return; // Bao ve tuyet doi: khong bao gio moc cay duoi long kenh
+        trees.rod({tx, 1.0f, tz}, {tx, th, tz}, 0.14f, C_WOOD_DARK, 7, 0.07f);
         for (int k = 0; k < 160; ++k) {
             float a = dist(rng) * kTau;
             float elev = randUniform(-1.0f, 1.0f);
-            float radius = std::pow(dist(rng), 1.0f / 3.0f) * 2.1f;
+            float radius = std::pow(dist(rng), 1.0f / 3.0f) * canopyR;
             float dx = radius * std::sqrt(std::max(0.0f, 1.0f - elev * elev)) * std::cos(a);
             float dz = radius * std::sqrt(std::max(0.0f, 1.0f - elev * elev)) * std::sin(a);
             float xx = tx + dx;
@@ -1477,6 +1472,18 @@ std::map<std::string, Mesh> build_scene(const std::string& statue_layout,
             trees.face({{xx - d, yy, zz}, {xx, yy + 0.18f, zz - d},
                         {xx + d, yy + 0.04f, zz}, {xx, yy - 0.10f, zz + d}}, shade);
         }
+    };
+    // Cay xanh phan bo chinh xac theo anh tham chieu, nam tren bo ke & via he (|x| >= 7.6)
+    add_tree( 7.6f, -4.6f, 5.0f, 2.2f);   // cay lon sat goc phai mieu tho (+X/-Z)
+    add_tree(12.6f, -4.8f, 5.0f, 2.1f);   // cay goc pho phia +X/-Z
+    add_tree(13.6f,  4.6f, 4.8f, 2.1f);   // cay truoc nha vang +X/+Z
+    add_tree(14.0f, 12.8f, 5.6f, 2.4f);   // cay lon goc duoi +X/+Z
+    add_tree(-8.5f, 12.2f, 5.2f, 2.3f);   // cay lon bo trai tien canh (-X/+Z)
+    for (float tz : {-9.5f, -15.5f, -21.5f}) {
+        add_tree(-8.2f, tz, randUniform(3.8f, 4.4f), 1.4f);
+    }
+    for (float tz : {-12.0f, -18.5f, -24.5f}) {
+        add_tree( 8.4f, tz, randUniform(4.0f, 4.6f), 1.5f);
     }
 
     // GĐ 2: chi dich theo truc y toan bo ket cau nam tren san, dung mot hang
