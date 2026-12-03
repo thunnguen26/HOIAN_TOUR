@@ -52,7 +52,15 @@ public:
     void drawDepth(const ShaderProgram& shader,
                    const glm::mat4& lightSpaceMatrix,
                    const std::string& excludedNode) const;
+    // Ve danh sach canh da loc bang GL_LINES (che do luoi mau).
+    void drawWireframe(const ShaderProgram& shader,
+                       const glm::mat4& viewProjection) const;
+    // Depth-only pre-pass cho che do "Chi luoi mau": ve tam giac chi de ghi
+    // depth, khong can shader be mat.
+    void drawDepthView(const ShaderProgram& shader,
+                       const glm::mat4& viewProjection) const;
     std::optional<ModelHit> pick(const Ray& ray) const;
+    std::size_t wireframeEdgeCount() const;
     std::size_t triangleCount() const;
     std::vector<std::pair<std::string, std::size_t>>
     triangleCountsByNode() const;

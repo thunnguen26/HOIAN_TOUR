@@ -140,6 +140,7 @@ target_link_libraries(vlt_world PUBLIC nlohmann_json::nlohmann_json glm::glm)
 # validated by tests without opening a window.
 add_library(vlt_model_assets STATIC
     src/graphics/ModelAsset.cpp
+    src/graphics/WireframeEdges.cpp
 )
 target_include_directories(vlt_model_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(vlt_model_assets PUBLIC assimp glm::glm)
@@ -223,6 +224,13 @@ target_include_directories(vlt_input_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
 target_link_libraries(vlt_input_tests PRIVATE glfw)
 
 add_test(NAME input_state COMMAND vlt_input_tests)
+
+add_executable(vlt_wireframe_tests tests/wireframe_edges_tests.cpp)
+target_include_directories(vlt_wireframe_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(vlt_wireframe_tests PRIVATE vlt_model_assets)
+
+add_test(NAME wireframe_edges COMMAND vlt_wireframe_tests)
 
 add_executable(vlt_material_tests tests/material_tests.cpp)
 target_include_directories(vlt_material_tests PRIVATE

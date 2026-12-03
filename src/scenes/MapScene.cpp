@@ -45,6 +45,64 @@ constexpr glm::vec3 kSkyHorizonColor(0.62f, 0.39f, 0.22f);
 constexpr glm::vec3 kAmbientSkyColor(0.22f, 0.30f, 0.43f);
 constexpr glm::vec3 kAmbientGroundColor(0.34f, 0.22f, 0.12f);
 
+// Luu va khoi phuc dung cac trang thai OpenGL ma pass luoi mau thay doi, de
+// khong ro ri sang hotspot, ImGui hoac frame ke tiep.
+class GlStateSnapshot {
+public:
+    GlStateSnapshot() {
+        glGetIntegerv(GL_CURRENT_PROGRAM, &m_program);
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &m_vertexArray);
+        glGetIntegerv(GL_DEPTH_FUNC, &m_depthFunc);
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &m_depthMask);
+        glGetBooleanv(GL_COLOR_WRITEMASK, m_colorMask);
+        glGetIntegerv(GL_BLEND_SRC_RGB, &m_blendSrcRgb);
+        glGetIntegerv(GL_BLEND_DST_RGB, &m_blendDstRgb);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &m_blendSrcAlpha);
+        glGetIntegerv(GL_BLEND_DST_ALPHA, &m_blendDstAlpha);
+        m_depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+        m_blendEnabled = glIsEnabled(GL_BLEND);
+    }
+
+    ~GlStateSnapshot() {
+        glBindVertexArray(static_cast<GLuint>(m_vertexArray));
+        glUseProgram(static_cast<GLuint>(m_program));
+        glDepthFunc(static_cast<GLenum>(m_depthFunc));
+        glDepthMask(m_depthMask);
+        glColorMask(m_colorMask[0], m_colorMask[1], m_colorMask[2],
+                    m_colorMask[3]);
+        glBlendFuncSeparate(static_cast<GLenum>(m_blendSrcRgb),
+                            static_cast<GLenum>(m_blendDstRgb),
+                            static_cast<GLenum>(m_blendSrcAlpha),
+                            static_cast<GLenum>(m_blendDstAlpha));
+        if (m_depthTestEnabled == GL_TRUE) {
+            glEnable(GL_DEPTH_TEST);
+        } else {
+            glDisable(GL_DEPTH_TEST);
+        }
+        if (m_blendEnabled == GL_TRUE) {
+            glEnable(GL_BLEND);
+        } else {
+            glDisable(GL_BLEND);
+        }
+    }
+
+    GlStateSnapshot(const GlStateSnapshot&) = delete;
+    GlStateSnapshot& operator=(const GlStateSnapshot&) = delete;
+
+private:
+    GLint m_program = 0;
+    GLint m_vertexArray = 0;
+    GLint m_depthFunc = GL_LESS;
+    GLboolean m_depthMask = GL_TRUE;
+    GLboolean m_colorMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+    GLint m_blendSrcRgb = GL_ONE;
+    GLint m_blendDstRgb = GL_ZERO;
+    GLint m_blendSrcAlpha = GL_ONE;
+    GLint m_blendDstAlpha = GL_ZERO;
+    GLboolean m_depthTestEnabled = GL_TRUE;
+    GLboolean m_blendEnabled = GL_FALSE;
+};
+
 }  // namespace
 
 MapScene::MapScene(std::string mapId, std::filesystem::path assetRoot,
@@ -125,6 +183,16 @@ void MapScene::onLoad() {
         m_shadowDepthDebugShader = std::make_unique<ShaderProgram>(
             shader_sources::kSkyVertex,
             shader_sources::kShadowDepthDebugFragment);
+        const std::string wireframeFragment =
+            shader_sources::composeFragmentShader(
+                shader_sources::kWireframeFragmentDeclarations,
+                shader_sources::kWireframeFragmentMain);
+        m_wireframeShader = std::make_unique<ShaderProgram>(
+            shader_sources::kWireframeVertex,
+            wireframeFragment.c_str());
+        m_wireframeDepthShader = std::make_unique<ShaderProgram>(
+            shader_sources::kWireframeVertex,
+            shader_sources::kWireframeDepthFragment);
         m_model = std::make_unique<Model>(std::move(importedModel));
         m_shadowMap = std::make_unique<DirectionalShadowMap>();
         if (!m_shadowMap->initialize(2048)) {
@@ -166,6 +234,8 @@ void MapScene::onLoad() {
         m_depthShader.reset();
         m_skyShader.reset();
         m_shadowDepthDebugShader.reset();
+        m_wireframeShader.reset();
+        m_wireframeDepthShader.reset();
         if (m_skyVertexArray != 0) {
             glDeleteVertexArrays(1, &m_skyVertexArray);
             m_skyVertexArray = 0;
@@ -186,6 +256,8 @@ void MapScene::onUnload() {
     m_depthShader.reset();
     m_skyShader.reset();
     m_shadowDepthDebugShader.reset();
+    m_wireframeShader.reset();
+    m_wireframeDepthShader.reset();
     if (m_skyVertexArray != 0) {
         glDeleteVertexArrays(1, &m_skyVertexArray);
         m_skyVertexArray = 0;
@@ -304,6 +376,31 @@ void MapScene::update(double deltaSeconds, const Input& input) {
             resetFpsSampler();
             VLT_LOG_INFO("Chất lượng vật liệu: %s (phím K).",
                          m_materialQuality == 0 ? "Thấp" : "Cao");
+        } else if (input.wasKeyPressed(GLFW_KEY_L)) {
+            m_wireframeMode = (m_wireframeMode + 1) % 3;
+            resetFpsSampler();
+            static constexpr const char* kWireframeLabels[] = {
+                "Tắt", "Chỉ lưới màu", "Bề mặt + lưới màu"};
+            VLT_LOG_INFO("Chế độ lưới màu: %s (phím L).",
+                         kWireframeLabels[m_wireframeMode]);
+        }
+
+        // Ba anh doi chieu che do luoi mau o cung camera (view 1).
+        if (m_wireframeCaptureActive && !m_captureSinglePending &&
+            !m_captureAllActive && !m_materialCaptureActive) {
+            if (m_wireframeCaptureStep >= 3) {
+                m_wireframeCaptureActive = false;
+                m_wireframeMode = m_wireframeModeBeforeCapture;
+            } else {
+                // Ten moi de khong ghi de bo anh wireframe_*.png truoc do.
+                static constexpr const char* kNames[3] = {
+                    "wireframe_dark_off", "wireframe_dark_only",
+                    "wireframe_dark_overlay"};
+                m_wireframeMode = m_wireframeCaptureStep;
+                setCameraViewpoint(m_camera, m_mapData.viewpoints[0]);
+                captureCurrentView(kNames[m_wireframeCaptureStep]);
+                ++m_wireframeCaptureStep;
+            }
         }
 
         // Bon anh doi chieu bat/tat vat lieu o cung camera (view 1 va view 5).
@@ -571,7 +668,15 @@ void MapScene::renderSceneContents() {
         return;
     }
 
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    const bool wireframeOnly =
+        m_wireframeMode == 1 && m_debugMode == 0;
+    if (wireframeOnly) {
+        // Che do kiem tra mesh: thay sky gradient sang bang nen toi dong nhat
+        // de duong luoi mau tuong phan ro.
+        glClearColor(0.035f, 0.045f, 0.065f, 1.0f);
+    } else {
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    }
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     if (m_debugMode == 4) {
@@ -584,72 +689,142 @@ void MapScene::renderSceneContents() {
         const glm::mat4 viewProjection =
             m_camera.projectionMatrix() * m_camera.viewMatrix();
         const glm::vec3 lightDirection = sunDirection();
-        if (m_skyEnabled && m_debugMode == 0) {
+        if (m_skyEnabled && m_debugMode == 0 && !wireframeOnly) {
             renderSkyPass(glm::inverse(viewProjection), lightDirection);
         }
 
-        m_shader->use();
-        m_shader->setVec3("uSunColor", kSunColor);
-        m_shader->setFloat("uSunIntensity", m_sunIntensity);
-        m_shader->setVec3("uAmbientSkyColor", kAmbientSkyColor);
-        m_shader->setVec3("uAmbientGroundColor", kAmbientGroundColor);
-        m_shader->setMat4("uLightSpaceMatrix", m_lightSpaceMatrix);
-        m_shader->setVec3("uShadowRegionCenter", kShadowRegionCenter);
-        m_shader->setFloat("uShadowRegionRadius", m_shadowRegionRadius);
-        const int shadowResolution =
-            m_shadowMap != nullptr ? m_shadowMap->resolution() : 0;
-        m_shader->setFloat(
-            "uShadowTexelSize",
-            shadowResolution > 0 ? 1.0f / static_cast<float>(shadowResolution)
-                                 : 0.0f);
-        m_shader->setFloat(
-            "uShadowTexelWorldSize",
-            m_shadowMap != nullptr
-                ? m_shadowMap->texelWorldSize(m_shadowRegionRadius)
-                : 0.0f);
-        m_shader->setFloat("uShadowBias", m_shadowBias);
-        m_shader->setInt("uPcfRadius", m_pcfRadius);
-        m_shader->setInt("uShadowEnabled",
-                         m_shadowsEnabled && m_shadowMap != nullptr ? 1 : 0);
-        m_shader->setInt("uDebugMode", m_debugMode);
-        m_shader->setInt("uFogEnabled", m_fogEnabled ? 1 : 0);
-        m_shader->setFloat("uFogDensity", m_fogDensity);
-        m_shader->setVec3("uFogColor", kSkyHorizonColor);
-        m_shader->setFloat("uExposure", m_exposure);
-        m_shader->setInt("uToneMappingEnabled",
-                         m_toneMappingEnabled ? 1 : 0);
+        if (wireframeOnly) {
+            // Chi luoi mau: depth-only pre-pass ghi depth hinh hoc de che cac
+            // canh khuat, sau do ve GL_LINES khong ghi depth.
+            renderWireframeDepthPrepass(viewProjection);
+            renderWireframePass(viewProjection);
+        } else {
+            m_shader->use();
+            m_shader->setVec3("uSunColor", kSunColor);
+            m_shader->setFloat("uSunIntensity", m_sunIntensity);
+            m_shader->setVec3("uAmbientSkyColor", kAmbientSkyColor);
+            m_shader->setVec3("uAmbientGroundColor", kAmbientGroundColor);
+            m_shader->setMat4("uLightSpaceMatrix", m_lightSpaceMatrix);
+            m_shader->setVec3("uShadowRegionCenter", kShadowRegionCenter);
+            m_shader->setFloat("uShadowRegionRadius", m_shadowRegionRadius);
+            const int shadowResolution =
+                m_shadowMap != nullptr ? m_shadowMap->resolution() : 0;
+            m_shader->setFloat(
+                "uShadowTexelSize",
+                shadowResolution > 0
+                    ? 1.0f / static_cast<float>(shadowResolution)
+                    : 0.0f);
+            m_shader->setFloat(
+                "uShadowTexelWorldSize",
+                m_shadowMap != nullptr
+                    ? m_shadowMap->texelWorldSize(m_shadowRegionRadius)
+                    : 0.0f);
+            m_shader->setFloat("uShadowBias", m_shadowBias);
+            m_shader->setInt("uPcfRadius", m_pcfRadius);
+            m_shader->setInt("uShadowEnabled",
+                             m_shadowsEnabled && m_shadowMap != nullptr ? 1 : 0);
+            m_shader->setInt("uDebugMode", m_debugMode);
+            m_shader->setInt("uFogEnabled", m_fogEnabled ? 1 : 0);
+            m_shader->setFloat("uFogDensity", m_fogDensity);
+            m_shader->setVec3("uFogColor", kSkyHorizonColor);
+            m_shader->setFloat("uExposure", m_exposure);
+            m_shader->setInt("uToneMappingEnabled",
+                             m_toneMappingEnabled ? 1 : 0);
 
-        GLint previousActiveTexture = GL_TEXTURE0;
-        glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
-        glActiveTexture(GL_TEXTURE0);
-        GLint previousTexture = 0;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
-        if (m_shadowMap != nullptr) {
-            m_shadowMap->bindTexture(0);
+            GLint previousActiveTexture = GL_TEXTURE0;
+            glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+            glActiveTexture(GL_TEXTURE0);
+            GLint previousTexture = 0;
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+            if (m_shadowMap != nullptr) {
+                m_shadowMap->bindTexture(0);
+            }
+            const std::string highlightedNode =
+                m_selectedPartIndex
+                    ? m_mapData.parts[*m_selectedPartIndex].node
+                    : std::string();
+            MaterialSettings materials;
+            materials.enabled = m_proceduralEnabled;
+            materials.mossAmount = m_mossAmount;
+            materials.redWallBloom = m_redWallBloom;
+            materials.archStain = m_archStain;
+            materials.bumpStrength = m_bumpStrength;
+            materials.rubbleContrast = m_rubbleContrast;
+            materials.quality = m_materialQuality;
+            m_model->draw(*m_shader, viewProjection, m_camera.position(),
+                          lightDirection, highlightedNode, materials);
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+            glActiveTexture(static_cast<GLenum>(previousActiveTexture));
         }
-        const std::string highlightedNode =
-            m_selectedPartIndex
-                ? m_mapData.parts[*m_selectedPartIndex].node
-                : std::string();
-        MaterialSettings materials;
-        materials.enabled = m_proceduralEnabled;
-        materials.mossAmount = m_mossAmount;
-        materials.redWallBloom = m_redWallBloom;
-        materials.archStain = m_archStain;
-        materials.bumpStrength = m_bumpStrength;
-        materials.rubbleContrast = m_rubbleContrast;
-        materials.quality = m_materialQuality;
-        m_model->draw(*m_shader, viewProjection, m_camera.position(),
-                      lightDirection, highlightedNode, materials);
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
-        glActiveTexture(static_cast<GLenum>(previousActiveTexture));
-        if (m_hotspotRenderer && m_debugMode == 0) {
+        if (!wireframeOnly && m_wireframeMode == 2 && m_debugMode == 0) {
+            // Be mat + luoi mau: be mat ve binh thuong, sau do phu canh len
+            // tren (depth test LEQUAL, khong ghi depth, alpha blending).
+            renderWireframePass(viewProjection);
+        }
+        if (m_hotspotRenderer && m_debugMode == 0 && !wireframeOnly) {
             m_hotspotRenderer->draw(
                 viewProjection,
                 m_selectedHotspotIndex.value_or(
                     std::numeric_limits<std::size_t>::max()));
         }
     }
+}
+
+void MapScene::renderWireframeDepthPrepass(const glm::mat4& viewProjection) {
+    if (m_wireframeDepthShader == nullptr || m_model == nullptr) {
+        return;
+    }
+    const GlStateSnapshot state;
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    m_model->drawDepthView(*m_wireframeDepthShader, viewProjection);
+    glBindVertexArray(0);
+}
+
+void MapScene::renderWireframePass(const glm::mat4& viewProjection) {
+    if (m_wireframeShader == nullptr || m_model == nullptr) {
+        return;
+    }
+    const GlStateSnapshot state;
+    glEnable(GL_DEPTH_TEST);
+    // LEQUAL voi dung hinh hoc: fragment canh nam cung mat phang voi be mat
+    // nen depth bang nhau van qua. Khong dung polygon offset (khong ap dung
+    // cho GL_LINES) va khong day depth cua pass be mat.
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    m_wireframeShader->use();
+    if (!m_lineWidthRangeLogged) {
+        GLfloat lineWidthRange[2] = {1.0f, 1.0f};
+        glGetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, lineWidthRange);
+        VLT_LOG_INFO("Wireframe GL_LINES width range: %.1f..%.1f",
+                     static_cast<double>(lineWidthRange[0]),
+                     static_cast<double>(lineWidthRange[1]));
+        m_maxAliasedLineWidth = lineWidthRange[1];
+        m_lineWidthRangeLogged = true;
+    }
+    // Chi o che do kiem tra mesh moi lam day net; khong dung line width lon
+    // hon gioi han driver bao cao (nhieu driver core chi ho tro 1 px).
+    GLfloat previousLineWidth = 1.0f;
+    glGetFloatv(GL_LINE_WIDTH, &previousLineWidth);
+    if (m_wireframeMode == 1 && m_maxAliasedLineWidth > 1.0f) {
+        glLineWidth(m_maxAliasedLineWidth < 2.0f ? m_maxAliasedLineWidth
+                                                 : 2.0f);
+    }
+    m_wireframeShader->setFloat("uWireframeOpacity", m_wireframeOpacity);
+    m_wireframeShader->setInt("uWireframeVivid",
+                              m_wireframeMode == 1 ? 1 : 0);
+    m_wireframeShader->setFloat("uExposure", m_exposure);
+    m_wireframeShader->setInt("uToneMappingEnabled",
+                              m_toneMappingEnabled ? 1 : 0);
+    m_model->drawWireframe(*m_wireframeShader, viewProjection);
+    glBindVertexArray(0);
+    glLineWidth(previousLineWidth);
 }
 
 void MapScene::renderShadowDepthDebug() {
@@ -865,6 +1040,23 @@ void MapScene::captureMaterialComparison() {
     m_materialCaptureStep = 0;
     VLT_LOG_INFO(
         "Capturing procedural material on/off at views 1 and 5 (same camera).");
+}
+
+void MapScene::captureWireframeComparison() {
+    if (!m_mapLoaded || m_mapData.viewpoints.empty()) {
+        VLT_LOG_ERROR("Cannot capture wireframe modes without a loaded view.");
+        return;
+    }
+    if (m_captureAllActive || m_captureSinglePending ||
+        m_materialCaptureActive || m_wireframeCaptureActive) {
+        VLT_LOG_WARN("A screenshot capture is already in progress.");
+        return;
+    }
+    m_wireframeCaptureActive = true;
+    m_wireframeCaptureStep = 0;
+    m_wireframeModeBeforeCapture = m_wireframeMode;
+    VLT_LOG_INFO(
+        "Capturing wireframe off/only/overlay at view 1 (same camera).");
 }
 
 glm::vec3 MapScene::sunDirection() const {
@@ -1111,6 +1303,22 @@ void MapScene::renderUI() {
             ImGui::SliderFloat("Độ lởm chởm đá hộc", &m_rubbleContrast, 0.0f,
                                1.0f, "%.2f");
         }
+        ImGui::Separator();
+        const char* wireframeLabels[] = {"Tắt", "Chỉ lưới màu",
+                                         "Bề mặt + lưới màu"};
+        performanceSettingsChanged |=
+            ImGui::Combo("Lưới màu", &m_wireframeMode, wireframeLabels, 3);
+        if (m_wireframeMode != 0) {
+            ImGui::SliderFloat("Độ đậm lưới", &m_wireframeOpacity, 0.15f,
+                               1.00f, "%.2f");
+            if (m_model != nullptr) {
+                ImGui::Text("Số cạnh lưới: %zu",
+                            m_model->wireframeEdgeCount());
+            }
+        }
+        if (ImGui::Button("Chụp đối chiếu lưới màu (off/only/overlay)")) {
+            captureWireframeComparison();
+        }
         performanceSettingsChanged |=
             ImGui::Checkbox("Bóng đổ", &m_shadowsEnabled);
         performanceSettingsChanged |=
@@ -1289,7 +1497,8 @@ void MapScene::renderUI() {
     }
     ImGui::TextDisabled(
         "F12: chụp góc hiện tại. F1/F2: preset FPS; F3: đổi shadow map; "
-        "F4-F6: thử nắng góc 1; G/H/J: ambient/factor/depth.");
+        "F4-F6: thử nắng góc 1; G/H/J: ambient/factor/depth; "
+        "L: chụp đối chiếu lưới màu.");
     ImGui::Separator();
 
     m_uiMovement = drawMovementControls(m_moveSpeed);

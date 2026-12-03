@@ -516,6 +516,49 @@ void main() {
 }
 )GLSL";
 
+// --- Luoi mau (wireframe) -----------------------------------------------
+// Chi doc thuoc tinh vi tri (location 0) tren VBO chung cua mesh; mau theo
+// node gui qua uniform. Ve bang GL_LINES voi danh sach canh da loc o CPU.
+inline constexpr char kWireframeVertex[] = R"GLSL(#version 330 core
+layout (location = 0) in vec3 aPosition;
+uniform mat4 uMvp;
+void main() {
+    gl_Position = uMvp * vec4(aPosition, 1.0);
+}
+)GLSL";
+
+// Pre-pass chi ghi depth cho che do "Chi luoi mau": khong ghi mau.
+inline constexpr char kWireframeDepthFragment[] = R"GLSL(#version 330 core
+void main() {}
+)GLSL";
+
+inline constexpr char kWireframeFragmentDeclarations[] = R"GLSL(
+out vec4 FragColor;
+uniform vec3 uWireframeColor;
+uniform float uWireframeOpacity;
+// 1 = che do "Chi luoi mau" (nen toi): bo ACES/exposure de mau khong bi
+// nhat, chi gamma mot lan. 0 = che do phu len be mat: giu nguyen pipeline cu.
+uniform int uWireframeVivid;
+)GLSL";
+
+inline constexpr char kWireframeFragmentMain[] = R"GLSL(
+void main() {
+    if (uWireframeVivid != 0) {
+        // Tang do bao hoa quanh do sang (luma) de cac nhom node khac nhau ro
+        // tren nen toi; sau do gamma mot lan, khong qua ACES/exposure.
+        float luma = dot(uWireframeColor,
+                         vec3(0.2126, 0.7152, 0.0722));
+        vec3 vivid = mix(vec3(luma), uWireframeColor, 1.30);
+        vivid = clamp(vivid, 0.0, 1.0);
+        FragColor = vec4(pow(vivid, vec3(1.0 / 2.2)), uWireframeOpacity);
+        return;
+    }
+    // Cung applyColorTransform voi shader be mat: tranh gamma kep, giu mau
+    // luoi khop voi anh nen.
+    FragColor = vec4(applyColorTransform(uWireframeColor), uWireframeOpacity);
+}
+)GLSL";
+
 inline constexpr char kSkyVertex[] = R"GLSL(#version 330 core
 out vec2 vNdc;
 void main() {

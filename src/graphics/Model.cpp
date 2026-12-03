@@ -8,6 +8,7 @@
 
 #include "graphics/GL.h"
 #include "graphics/ShaderProgram.h"
+#include "graphics/WireframeEdges.h"
 
 namespace vlt {
 
@@ -53,9 +54,21 @@ public:
         glEnableVertexAttribArray(2);
         glBindVertexArray(0);
         m_indexCount = static_cast<GLsizei>(mesh.indices.size());
+
+        // EBO rieng cho GL_LINES, tai su dung nguyen VBO vi tri (stride 9
+        // float, offset 0) nen khong nhan doi du lieu dinh.
+        const std::vector<std::uint32_t> edgeIndices =
+            buildWireframeEdgeIndices(mesh.vertices, mesh.indices);
+        initializeWireframe(edgeIndices);
     }
 
     ~Mesh() {
+        if (m_wireframeEbo != 0) {
+            glDeleteBuffers(1, &m_wireframeEbo);
+        }
+        if (m_wireframeVao != 0) {
+            glDeleteVertexArrays(1, &m_wireframeVao);
+        }
         if (m_ebo != 0) {
             glDeleteBuffers(1, &m_ebo);
         }
@@ -100,6 +113,25 @@ public:
         glDrawElements(GL_TRIANGLES, m_indexCount, GL_UNSIGNED_INT, nullptr);
     }
 
+    void drawWireframe(const ShaderProgram& shader,
+                       const glm::mat4& viewProjection) const {
+        if (m_wireframeVao == 0) {
+            return;
+        }
+        shader.setMat4("uMvp", viewProjection * m_nodeTransform);
+        shader.setVec3("uWireframeColor", m_wireframeColor);
+        glBindVertexArray(m_wireframeVao);
+        glDrawElements(GL_LINES, m_wireframeIndexCount, GL_UNSIGNED_INT,
+                       nullptr);
+    }
+
+    void drawDepthView(const ShaderProgram& shader,
+                       const glm::mat4& viewProjection) const {
+        shader.setMat4("uMvp", viewProjection * m_nodeTransform);
+        glBindVertexArray(m_vao);
+        glDrawElements(GL_TRIANGLES, m_indexCount, GL_UNSIGNED_INT, nullptr);
+    }
+
     std::optional<float> pick(const Ray& ray) const {
         return intersectRayAabb(ray, m_worldBoundsMin, m_worldBoundsMax);
     }
@@ -108,8 +140,30 @@ public:
     std::size_t triangleCount() const {
         return static_cast<std::size_t>(m_indexCount) / 3;
     }
+    std::size_t wireframeEdgeCount() const { return m_wireframeEdgeCount; }
 
 private:
+    void initializeWireframe(const std::vector<std::uint32_t>& edgeIndices) {
+        if (edgeIndices.empty()) {
+            return;
+        }
+        m_wireframeColor = wireframeColorForNode(m_nodeName);
+        glGenVertexArrays(1, &m_wireframeVao);
+        glGenBuffers(1, &m_wireframeEbo);
+        glBindVertexArray(m_wireframeVao);
+        glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_wireframeEbo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(edgeIndices.size() *
+                                             sizeof(std::uint32_t)),
+                     edgeIndices.data(), GL_STATIC_DRAW);
+        constexpr GLsizei stride = 9 * static_cast<GLsizei>(sizeof(float));
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
+        glEnableVertexAttribArray(0);
+        glBindVertexArray(0);
+        m_wireframeIndexCount = static_cast<GLsizei>(edgeIndices.size());
+        m_wireframeEdgeCount = edgeIndices.size() / 2;
+    }
     void calculateWorldBounds(const std::vector<float>& vertices) {
         glm::vec3 localMin(std::numeric_limits<float>::max());
         glm::vec3 localMax(std::numeric_limits<float>::lowest());
@@ -139,6 +193,11 @@ private:
     GLuint m_vbo = 0;
     GLuint m_ebo = 0;
     GLsizei m_indexCount = 0;
+    GLuint m_wireframeVao = 0;
+    GLuint m_wireframeEbo = 0;
+    GLsizei m_wireframeIndexCount = 0;
+    std::size_t m_wireframeEdgeCount = 0;
+    glm::vec3 m_wireframeColor{1.0f};
     glm::mat4 m_nodeTransform{1.0f};
     float m_metallic = 0.0f;
     float m_roughness = 1.0f;
@@ -181,6 +240,32 @@ void Model::drawDepth(const ShaderProgram& shader,
         }
     }
     glBindVertexArray(0);
+}
+
+void Model::drawWireframe(const ShaderProgram& shader,
+                          const glm::mat4& viewProjection) const {
+    shader.use();
+    for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
+        mesh->drawWireframe(shader, viewProjection);
+    }
+    glBindVertexArray(0);
+}
+
+void Model::drawDepthView(const ShaderProgram& shader,
+                          const glm::mat4& viewProjection) const {
+    shader.use();
+    for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
+        mesh->drawDepthView(shader, viewProjection);
+    }
+    glBindVertexArray(0);
+}
+
+std::size_t Model::wireframeEdgeCount() const {
+    std::size_t total = 0;
+    for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
+        total += mesh->wireframeEdgeCount();
+    }
+    return total;
 }
 
 std::optional<ModelHit> Model::pick(const Ray& ray) const {
