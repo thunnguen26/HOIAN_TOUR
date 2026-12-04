@@ -54,9 +54,11 @@ private:
                                   const std::string& name);
     void captureMaterialComparison();
     void captureWireframeComparison();
+    void captureTriangleDebugComparison();
     void capturePendingFrame(float restoreAspectRatio);
     void renderWireframePass(const glm::mat4& viewProjection);
     void renderWireframeDepthPrepass(const glm::mat4& viewProjection);
+    void renderTriangleDebugPass(const glm::mat4& viewProjection);
     bool ensureCaptureFramebuffer();
     void destroyCaptureFramebuffer();
     void renderShadowPass(const glm::vec3& directionToLight);
@@ -83,6 +85,7 @@ private:
     std::unique_ptr<ShaderProgram> m_shadowDepthDebugShader;
     std::unique_ptr<ShaderProgram> m_wireframeShader;
     std::unique_ptr<ShaderProgram> m_wireframeDepthShader;
+    std::unique_ptr<ShaderProgram> m_triangleDebugShader;
     std::unique_ptr<Model> m_model;
     std::unique_ptr<DirectionalShadowMap> m_shadowMap;
     std::unique_ptr<HotspotRenderer> m_hotspotRenderer;
@@ -124,11 +127,22 @@ private:
     // 0 = Tat, 1 = Chi luoi mau, 2 = Be mat + luoi mau.
     int m_wireframeMode = 0;
     float m_wireframeOpacity = 0.80f;
+    // Overlay debug doc lap: giu ca canh cheo cua tam giac, khong lien quan
+    // m_wireframeMode.
+    bool m_triangleDebugEnabled = false;
+    bool m_triangleDebugCaptureActive = false;
+    int m_triangleDebugCaptureStep = 0;
+    bool m_triangleDebugBeforeCapture = false;
+    glm::vec3 m_triangleDebugCameraPosition{0.0f};
+    float m_triangleDebugCameraYaw = 0.0f;
+    float m_triangleDebugCameraPitch = 0.0f;
     bool m_wireframeCaptureActive = false;
     int m_wireframeCaptureStep = 0;
     int m_wireframeModeBeforeCapture = 0;
     bool m_lineWidthRangeLogged = false;
     float m_maxAliasedLineWidth = 1.0f;
+    bool m_triangleDebugLineWidthLogged = false;
+    float m_triangleDebugLineWidth = 1.0f;
     float m_moveSpeed = 36.0f;
     glm::vec3 m_uiMovement{0.0f};
     std::optional<std::size_t> m_selectedPartIndex;

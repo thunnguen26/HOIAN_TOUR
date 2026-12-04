@@ -559,6 +559,24 @@ void main() {
 }
 )GLSL";
 
+// --- Debug triangulation --------------------------------------------------
+// Duong ve rieng, khong dung chung fragment voi luoi mau. Mau duoc gui theo
+// tung mesh/node tu wireframeColorForNode() nen giu dung quy uoc palette cua
+// luoi mau cu; ba che do wireframe khong bi anh huong. Tang do bao hoa
+// quanh luma giong nhanh vivid de canh doc duoc tren be mat, sau do chi gamma
+// mot lan (khong ACES/exposure) nen khong bi gamma kep.
+inline constexpr char kTriangleDebugFragment[] = R"GLSL(#version 330 core
+out vec4 FragColor;
+uniform vec3 uTriangleDebugColor;
+uniform float uTriangleDebugOpacity;
+void main() {
+    vec3 color = clamp(uTriangleDebugColor, 0.0, 1.0);
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    vec3 vivid = clamp(mix(vec3(luma), color, 1.30), 0.0, 1.0);
+    FragColor = vec4(pow(vivid, vec3(1.0 / 2.2)), uTriangleDebugOpacity);
+}
+)GLSL";
+
 inline constexpr char kSkyVertex[] = R"GLSL(#version 330 core
 out vec2 vNdc;
 void main() {

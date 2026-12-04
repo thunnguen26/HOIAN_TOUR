@@ -34,6 +34,22 @@ std::vector<std::uint32_t> buildWireframeEdgeIndices(
     const std::vector<std::uint32_t>& indices,
     const WireframeEdgeOptions& options = {});
 
+// Danh sach canh cho che do DEBUG triangulation: giu ca ba canh cua moi tam
+// giac, ke ca duong cheo giua hai tam giac dong phang. Khong loc theo phap
+// tuyen va khong goi buildWireframeEdgeIndices, nen ket qua cua luoi mau cu
+// khong bi anh huong.
+//
+// Moi cap 2 uint32_t la mot doan GL_LINES tro vao mang vertex goc (stride 9
+// float). Canh trung duoc khu bang khoa vo huong tren toa do da luong tu hoa:
+// hai tam giac ke nhau chia se mot canh, hoac dinh trung toa do nhung bi tach
+// do normal/mau khac nhau, chi sinh mot doan duy nhat. Thu tu doan on dinh
+// theo lan xuat hien dau tien. Index ngoai pham vi va tam giac suy bien bi bo
+// qua an toan, cung quy uoc voi ham loc canh o tren.
+std::vector<std::uint32_t> buildTriangleEdgeIndices(
+    const std::vector<float>& vertices,
+    const std::vector<std::uint32_t>& indices,
+    float quantization = 1e-4f);
+
 // Mau co dinh theo ten node GLB (khong ngau nhien theo canh), tra ve o khong
 // gian tuyen tinh de di qua dung applyColorTransform cua pipeline hien tai.
 glm::vec3 wireframeColorForNode(const std::string& nodeName);

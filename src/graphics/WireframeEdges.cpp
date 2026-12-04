@@ -175,6 +175,78 @@ std::vector<std::uint32_t> buildWireframeEdgeIndices(
     return edgeIndices;
 }
 
+std::vector<std::uint32_t> buildTriangleEdgeIndices(
+    const std::vector<float>& vertices,
+    const std::vector<std::uint32_t>& indices,
+    float quantization) {
+    std::vector<std::uint32_t> edgeIndices;
+    if (vertices.size() < 9 || indices.size() < 3) {
+        return edgeIndices;
+    }
+
+    const std::size_t vertexCount = vertices.size() / 9;
+    const float step = quantization > 0.0f ? quantization : 1e-4f;
+
+    // Khoa canh vo huong -> cap index dai dien. Khong luu phap tuyen vi che
+    // do debug khong loc canh theo goc.
+    struct DebugEdge {
+        std::uint32_t firstIndex = 0;
+        std::uint32_t secondIndex = 0;
+    };
+    std::unordered_map<EdgeKey, DebugEdge, EdgeKeyHash> uniqueEdges;
+    std::vector<EdgeKey> insertionOrder;
+    uniqueEdges.reserve(indices.size());
+    insertionOrder.reserve(indices.size());
+
+    const auto positionAt = [&vertices](std::uint32_t index) {
+        const std::size_t offset = static_cast<std::size_t>(index) * 9;
+        return glm::vec3(vertices[offset], vertices[offset + 1],
+                         vertices[offset + 2]);
+    };
+
+    const auto registerEdge = [&](std::uint32_t firstIndex,
+                                  std::uint32_t secondIndex,
+                                  const glm::vec3& firstPosition,
+                                  const glm::vec3& secondPosition) {
+        const EdgeKey key =
+            makeEdgeKey(firstPosition, secondPosition, step);
+        const auto inserted = uniqueEdges.try_emplace(key);
+        if (inserted.second) {
+            inserted.first->second.firstIndex = firstIndex;
+            inserted.first->second.secondIndex = secondIndex;
+            insertionOrder.push_back(key);
+        }
+    };
+
+    for (std::size_t offset = 0; offset + 2 < indices.size(); offset += 3) {
+        const std::uint32_t i0 = indices[offset];
+        const std::uint32_t i1 = indices[offset + 1];
+        const std::uint32_t i2 = indices[offset + 2];
+        if (i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount) {
+            continue;
+        }
+        const glm::vec3 p0 = positionAt(i0);
+        const glm::vec3 p1 = positionAt(i1);
+        const glm::vec3 p2 = positionAt(i2);
+        const glm::vec3 faceNormal = glm::cross(p1 - p0, p2 - p0);
+        if (!(glm::dot(faceNormal, faceNormal) > 1e-20f)) {
+            // Tam giac suy bien: bo qua giong ham loc canh hien co.
+            continue;
+        }
+        registerEdge(i0, i1, p0, p1);
+        registerEdge(i1, i2, p1, p2);
+        registerEdge(i2, i0, p2, p0);
+    }
+
+    edgeIndices.reserve(insertionOrder.size() * 2);
+    for (const EdgeKey& key : insertionOrder) {
+        const DebugEdge& edge = uniqueEdges.at(key);
+        edgeIndices.push_back(edge.firstIndex);
+        edgeIndices.push_back(edge.secondIndex);
+    }
+    return edgeIndices;
+}
+
 glm::vec3 wireframeColorForNode(const std::string& nodeName) {
     // Mau tuyen tinh (truoc ACES + gamma cua applyColorTransform). Chon theo
     // nhom vat lieu de doc duoc cau truc mesh, khong gay choi.

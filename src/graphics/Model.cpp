@@ -60,9 +60,19 @@ public:
         const std::vector<std::uint32_t> edgeIndices =
             buildWireframeEdgeIndices(mesh.vertices, mesh.indices);
         initializeWireframe(edgeIndices);
+
+        // EBO rieng cho debug triangulation, cung tai su dung VBO vi tri.
+        initializeTriangleDebug(
+            buildTriangleEdgeIndices(mesh.vertices, mesh.indices));
     }
 
     ~Mesh() {
+        if (m_triangleDebugEbo != 0) {
+            glDeleteBuffers(1, &m_triangleDebugEbo);
+        }
+        if (m_triangleDebugVao != 0) {
+            glDeleteVertexArrays(1, &m_triangleDebugVao);
+        }
         if (m_wireframeEbo != 0) {
             glDeleteBuffers(1, &m_wireframeEbo);
         }
@@ -125,6 +135,20 @@ public:
                        nullptr);
     }
 
+    void drawTriangleDebug(const ShaderProgram& shader,
+                           const glm::mat4& viewProjection) const {
+        if (m_triangleDebugVao == 0) {
+            return;
+        }
+        // Dung dung node transform va vertex layout nhu draw()/drawWireframe().
+        // Mau dat theo tung node de giong palette cua che do luoi mau cu.
+        shader.setMat4("uMvp", viewProjection * m_nodeTransform);
+        shader.setVec3("uTriangleDebugColor", m_triangleDebugColor);
+        glBindVertexArray(m_triangleDebugVao);
+        glDrawElements(GL_LINES, m_triangleDebugIndexCount, GL_UNSIGNED_INT,
+                       nullptr);
+    }
+
     void drawDepthView(const ShaderProgram& shader,
                        const glm::mat4& viewProjection) const {
         shader.setMat4("uMvp", viewProjection * m_nodeTransform);
@@ -141,8 +165,33 @@ public:
         return static_cast<std::size_t>(m_indexCount) / 3;
     }
     std::size_t wireframeEdgeCount() const { return m_wireframeEdgeCount; }
+    std::size_t triangleDebugEdgeCount() const {
+        return m_triangleDebugEdgeCount;
+    }
 
 private:
+    void initializeTriangleDebug(
+        const std::vector<std::uint32_t>& edgeIndices) {
+        if (edgeIndices.empty()) {
+            return;
+        }
+        m_triangleDebugColor = wireframeColorForNode(m_nodeName);
+        glGenVertexArrays(1, &m_triangleDebugVao);
+        glGenBuffers(1, &m_triangleDebugEbo);
+        glBindVertexArray(m_triangleDebugVao);
+        glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_triangleDebugEbo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(edgeIndices.size() *
+                                             sizeof(std::uint32_t)),
+                     edgeIndices.data(), GL_STATIC_DRAW);
+        constexpr GLsizei stride = 9 * static_cast<GLsizei>(sizeof(float));
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
+        glEnableVertexAttribArray(0);
+        glBindVertexArray(0);
+        m_triangleDebugIndexCount = static_cast<GLsizei>(edgeIndices.size());
+        m_triangleDebugEdgeCount = edgeIndices.size() / 2;
+    }
     void initializeWireframe(const std::vector<std::uint32_t>& edgeIndices) {
         if (edgeIndices.empty()) {
             return;
@@ -197,6 +246,11 @@ private:
     GLuint m_wireframeEbo = 0;
     GLsizei m_wireframeIndexCount = 0;
     std::size_t m_wireframeEdgeCount = 0;
+    GLuint m_triangleDebugVao = 0;
+    GLuint m_triangleDebugEbo = 0;
+    GLsizei m_triangleDebugIndexCount = 0;
+    std::size_t m_triangleDebugEdgeCount = 0;
+    glm::vec3 m_triangleDebugColor{1.0f};
     glm::vec3 m_wireframeColor{1.0f};
     glm::mat4 m_nodeTransform{1.0f};
     float m_metallic = 0.0f;
@@ -251,6 +305,16 @@ void Model::drawWireframe(const ShaderProgram& shader,
     glBindVertexArray(0);
 }
 
+void Model::drawTriangleDebug(const ShaderProgram& shader,
+                              const glm::mat4& viewProjection) const {
+    shader.use();
+    shader.setFloat("uTriangleDebugOpacity", m_triangleDebugOpacity);
+    for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
+        mesh->drawTriangleDebug(shader, viewProjection);
+    }
+    glBindVertexArray(0);
+}
+
 void Model::drawDepthView(const ShaderProgram& shader,
                           const glm::mat4& viewProjection) const {
     shader.use();
@@ -258,6 +322,14 @@ void Model::drawDepthView(const ShaderProgram& shader,
         mesh->drawDepthView(shader, viewProjection);
     }
     glBindVertexArray(0);
+}
+
+std::size_t Model::triangleDebugEdgeCount() const {
+    std::size_t total = 0;
+    for (const std::unique_ptr<Mesh>& mesh : m_meshes) {
+        total += mesh->triangleDebugEdgeCount();
+    }
+    return total;
 }
 
 std::size_t Model::wireframeEdgeCount() const {

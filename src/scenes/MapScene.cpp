@@ -193,6 +193,9 @@ void MapScene::onLoad() {
         m_wireframeDepthShader = std::make_unique<ShaderProgram>(
             shader_sources::kWireframeVertex,
             shader_sources::kWireframeDepthFragment);
+        m_triangleDebugShader = std::make_unique<ShaderProgram>(
+            shader_sources::kWireframeVertex,
+            shader_sources::kTriangleDebugFragment);
         m_model = std::make_unique<Model>(std::move(importedModel));
         m_shadowMap = std::make_unique<DirectionalShadowMap>();
         if (!m_shadowMap->initialize(2048)) {
@@ -236,6 +239,7 @@ void MapScene::onLoad() {
         m_shadowDepthDebugShader.reset();
         m_wireframeShader.reset();
         m_wireframeDepthShader.reset();
+        m_triangleDebugShader.reset();
         if (m_skyVertexArray != 0) {
             glDeleteVertexArrays(1, &m_skyVertexArray);
             m_skyVertexArray = 0;
@@ -258,6 +262,7 @@ void MapScene::onUnload() {
     m_shadowDepthDebugShader.reset();
     m_wireframeShader.reset();
     m_wireframeDepthShader.reset();
+    m_triangleDebugShader.reset();
     if (m_skyVertexArray != 0) {
         glDeleteVertexArrays(1, &m_skyVertexArray);
         m_skyVertexArray = 0;
@@ -376,6 +381,12 @@ void MapScene::update(double deltaSeconds, const Input& input) {
             resetFpsSampler();
             VLT_LOG_INFO("Chất lượng vật liệu: %s (phím K).",
                          m_materialQuality == 0 ? "Thấp" : "Cao");
+        } else if (input.wasKeyPressed(GLFW_KEY_O)) {
+            // O chi bat/tat overlay debug: khong chup anh, khong doi camera.
+            m_triangleDebugEnabled = !m_triangleDebugEnabled;
+            resetFpsSampler();
+            VLT_LOG_INFO("Debug tất cả cạnh tam giác: %s (phím O).",
+                         m_triangleDebugEnabled ? "BẬT" : "TẮT");
         } else if (input.wasKeyPressed(GLFW_KEY_L)) {
             m_wireframeMode = (m_wireframeMode + 1) % 3;
             resetFpsSampler();
@@ -419,6 +430,34 @@ void MapScene::update(double deltaSeconds, const Input& input) {
                 captureCurrentView("phase3_" + std::string(state) +
                                    "_view" + std::to_string(viewNumber));
                 ++m_materialCaptureStep;
+            }
+        }
+
+        // Anh doi chieu overlay debug tam giac: chi do nut trong ImGui kich
+        // hoạt (không gắn với phím O), chụp tuần tự qua các frame, mỗi lần chỉ
+        // yêu cầu một lần chụp để readback không chồng nhau.
+        if (m_triangleDebugCaptureActive && !m_captureSinglePending &&
+            !m_captureFramePending && !m_captureAllActive &&
+            !m_materialCaptureActive && !m_wireframeCaptureActive) {
+            if (m_triangleDebugCaptureStep == 0) {
+                setCameraViewpoint(m_camera, m_mapData.viewpoints[0]);
+                m_triangleDebugEnabled = false;
+                captureCurrentView("triangle_debug_palette_off");
+                ++m_triangleDebugCaptureStep;
+            } else if (m_triangleDebugCaptureStep == 1) {
+                m_triangleDebugEnabled = true;
+                captureCurrentView("triangle_debug_palette_on");
+                ++m_triangleDebugCaptureStep;
+            } else {
+                m_triangleDebugEnabled = m_triangleDebugBeforeCapture;
+                m_camera.setPosition(m_triangleDebugCameraPosition);
+                m_camera.setYawPitch(m_triangleDebugCameraYaw,
+                                     m_triangleDebugCameraPitch);
+                m_triangleDebugCaptureActive = false;
+                m_triangleDebugCaptureStep = 0;
+                VLT_LOG_INFO(
+                    "Triangle debug capture complete; checkbox and camera "
+                    "restored.");
             }
         }
 
@@ -761,6 +800,11 @@ void MapScene::renderSceneContents() {
             // tren (depth test LEQUAL, khong ghi depth, alpha blending).
             renderWireframePass(viewProjection);
         }
+        if (m_triangleDebugEnabled && m_debugMode == 0) {
+            // Overlay debug ve sau pass be mat/luoi mau, truoc hotspot; depth
+            // test giu nguyen nen canh bi vat the che van bi che.
+            renderTriangleDebugPass(viewProjection);
+        }
         if (m_hotspotRenderer && m_debugMode == 0 && !wireframeOnly) {
             m_hotspotRenderer->draw(
                 viewProjection,
@@ -823,6 +867,48 @@ void MapScene::renderWireframePass(const glm::mat4& viewProjection) {
     m_wireframeShader->setInt("uToneMappingEnabled",
                               m_toneMappingEnabled ? 1 : 0);
     m_model->drawWireframe(*m_wireframeShader, viewProjection);
+    glBindVertexArray(0);
+    glLineWidth(previousLineWidth);
+}
+
+void MapScene::renderTriangleDebugPass(const glm::mat4& viewProjection) {
+    if (m_triangleDebugShader == nullptr || m_model == nullptr) {
+        return;
+    }
+    // GlStateSnapshot luu: program, VAO, depth func/mask, color mask, blend
+    // func/bat-tat, depth test. Line width nam ngoai snapshot nen tu luu va
+    // khoi phuc o day; pass nay khong doi texture/cull face.
+    const GlStateSnapshot state;
+    GLfloat previousLineWidth = 1.0f;
+    glGetFloatv(GL_LINE_WIDTH, &previousLineWidth);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    // Lay gioi han line width cua driver mot lan (dung chung co voi pass luoi
+    // mau): nhieu driver core chi ho tro 1 px, khi do giu 1 px va log ro.
+    if (!m_lineWidthRangeLogged) {
+        GLfloat lineWidthRange[2] = {1.0f, 1.0f};
+        glGetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, lineWidthRange);
+        VLT_LOG_INFO("Triangle debug GL_LINES width range: %.1f..%.1f",
+                     static_cast<double>(lineWidthRange[0]),
+                     static_cast<double>(lineWidthRange[1]));
+        m_maxAliasedLineWidth = lineWidthRange[1];
+        m_lineWidthRangeLogged = true;
+    }
+    if (!m_triangleDebugLineWidthLogged) {
+        const GLfloat targetWidth =
+            m_maxAliasedLineWidth < 2.0f ? m_maxAliasedLineWidth : 2.0f;
+        m_triangleDebugLineWidth = targetWidth < 1.0f ? 1.0f : targetWidth;
+        m_triangleDebugLineWidthLogged = true;
+        VLT_LOG_INFO("Triangle debug line width: %.1f px (driver max %.1f).",
+                     static_cast<double>(m_triangleDebugLineWidth),
+                     static_cast<double>(m_maxAliasedLineWidth));
+    }
+    glLineWidth(m_triangleDebugLineWidth);
+    m_model->drawTriangleDebug(*m_triangleDebugShader, viewProjection);
     glBindVertexArray(0);
     glLineWidth(previousLineWidth);
 }
@@ -1057,6 +1143,45 @@ void MapScene::captureWireframeComparison() {
     m_wireframeModeBeforeCapture = m_wireframeMode;
     VLT_LOG_INFO(
         "Capturing wireframe off/only/overlay at view 1 (same camera).");
+}
+
+void MapScene::captureTriangleDebugComparison() {
+    if (!m_mapLoaded || m_mapData.viewpoints.empty()) {
+        VLT_LOG_ERROR(
+            "Cannot capture triangle debug images without a loaded view.");
+        return;
+    }
+    if (m_captureAllActive || m_captureSinglePending ||
+        m_captureFramePending || m_materialCaptureActive ||
+        m_wireframeCaptureActive || m_triangleDebugCaptureActive) {
+        VLT_LOG_WARN("A screenshot capture is already in progress.");
+        return;
+    }
+
+    // Khong ghi de anh cua lan chup truoc: kiem tra ca hai ten dich truoc khi
+    // bat dau state machine chup.
+    const std::filesystem::path outputDirectory =
+        m_assetRoot.parent_path() / "docs" / "progress";
+    std::error_code error;
+    if (std::filesystem::exists(
+            outputDirectory / "triangle_debug_palette_off.png", error) ||
+        std::filesystem::exists(
+            outputDirectory / "triangle_debug_palette_on.png", error)) {
+        VLT_LOG_ERROR(
+            "triangle_debug_palette_off.png or triangle_debug_palette_on.png "
+            "already exists; refusing to overwrite the previous comparison.");
+        return;
+    }
+
+    m_triangleDebugCameraPosition = m_camera.position();
+    m_triangleDebugCameraYaw = m_camera.yawDegrees();
+    m_triangleDebugCameraPitch = m_camera.pitchDegrees();
+    m_triangleDebugBeforeCapture = m_triangleDebugEnabled;
+    m_triangleDebugCaptureActive = true;
+    m_triangleDebugCaptureStep = 0;
+    VLT_LOG_INFO(
+        "Capturing triangle debug off/on at view 1 (same camera), "
+        "sequential frames.");
 }
 
 glm::vec3 MapScene::sunDirection() const {
@@ -1319,6 +1444,18 @@ void MapScene::renderUI() {
         if (ImGui::Button("Chụp đối chiếu lưới màu (off/only/overlay)")) {
             captureWireframeComparison();
         }
+        ImGui::Separator();
+        // Checkbox doc lap voi m_wireframeMode: bat overlay canh tam giac,
+        // khong doi ba che do luoi mau hien co.
+        ImGui::Checkbox("Debug: tất cả cạnh tam giác",
+                        &m_triangleDebugEnabled);
+        if (m_triangleDebugEnabled && m_model != nullptr) {
+            ImGui::Text("Số cạnh tam giác: %zu",
+                        m_model->triangleDebugEdgeCount());
+        }
+        if (ImGui::Button("Chụp đối chiếu tam giác debug (off/on)")) {
+            captureTriangleDebugComparison();
+        }
         performanceSettingsChanged |=
             ImGui::Checkbox("Bóng đổ", &m_shadowsEnabled);
         performanceSettingsChanged |=
@@ -1498,7 +1635,7 @@ void MapScene::renderUI() {
     ImGui::TextDisabled(
         "F12: chụp góc hiện tại. F1/F2: preset FPS; F3: đổi shadow map; "
         "F4-F6: thử nắng góc 1; G/H/J: ambient/factor/depth; "
-        "L: chụp đối chiếu lưới màu.");
+        "L: chụp đối chiếu lưới màu; O: bật/tắt debug cạnh tam giác.");
     ImGui::Separator();
 
     m_uiMovement = drawMovementControls(m_moveSpeed);

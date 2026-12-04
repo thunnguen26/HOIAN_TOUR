@@ -55,12 +55,16 @@ public:
     // Ve danh sach canh da loc bang GL_LINES (che do luoi mau).
     void drawWireframe(const ShaderProgram& shader,
                        const glm::mat4& viewProjection) const;
+    // Overlay debug: ve toan bo canh tam giac (giu ca duong cheo dong phang).
+    void drawTriangleDebug(const ShaderProgram& shader,
+                           const glm::mat4& viewProjection) const;
     // Depth-only pre-pass cho che do "Chi luoi mau": ve tam giac chi de ghi
     // depth, khong can shader be mat.
     void drawDepthView(const ShaderProgram& shader,
                        const glm::mat4& viewProjection) const;
     std::optional<ModelHit> pick(const Ray& ray) const;
     std::size_t wireframeEdgeCount() const;
+    std::size_t triangleDebugEdgeCount() const;
     std::size_t triangleCount() const;
     std::vector<std::pair<std::string, std::size_t>>
     triangleCountsByNode() const;
@@ -68,6 +72,8 @@ public:
 private:
     class Mesh;
     std::vector<std::unique_ptr<Mesh>> m_meshes;
+    // Do dam cua overlay debug; mau lay theo tung node tu palette luoi mau.
+    float m_triangleDebugOpacity = 1.0f;
 };
 
 }  // namespace vlt

@@ -223,7 +223,98 @@ int main() {
               "valid triangles survive next to an invalid one");
     }
 
-    // 6. Anh xa mau theo node: on dinh, phan biet, nam trong [0,1].
+    // 6. Debug triangulation: giu du ba canh cua moi tam giac, ke ca duong
+    // cheo dong phang ma bo loc feature-edge o tren da loai.
+    {
+        MeshData single;
+        addVertex(single, 0.0f, 0.0f, 0.0f);
+        addVertex(single, 1.0f, 0.0f, 0.0f);
+        addVertex(single, 0.0f, 1.0f, 0.0f);
+        single.indices = {0, 1, 2};
+        const auto singleEdges =
+            vlt::buildTriangleEdgeIndices(single.vertices, single.indices);
+        check(edgeCount(singleEdges) == 3,
+              "debug mode gives a single triangle its three edges");
+    }
+
+    {
+        // Cung hinh vuong voi test feature-edge: 4 canh bien + 1 duong cheo.
+        MeshData mesh;
+        addVertex(mesh, 0.0f, 0.0f, 0.0f);
+        addVertex(mesh, 1.0f, 0.0f, 0.0f);
+        addVertex(mesh, 1.0f, 1.0f, 0.0f);
+        addVertex(mesh, 0.0f, 1.0f, 0.0f);
+        mesh.indices = {0, 1, 2, 0, 2, 3};
+        const auto debugEdges =
+            vlt::buildTriangleEdgeIndices(mesh.vertices, mesh.indices);
+        check(edgeCount(debugEdges) == 5,
+              "debug quad keeps four boundary edges and the diagonal (5 total)");
+        check(hasEdgeBetween(mesh, debugEdges, glm::vec3(0.0f, 0.0f, 0.0f),
+                             glm::vec3(1.0f, 1.0f, 0.0f)),
+              "debug quad keeps the shared diagonal edge");
+        const auto filteredEdges = vlt::buildWireframeEdgeIndices(
+            mesh.vertices, mesh.indices);
+        check(edgeCount(filteredEdges) == 4,
+              "feature-edge filter still drops the diagonal (old behavior)");
+    }
+
+    {
+        // Dinh trung toa do nhung bi tach do normal/mau: van chung mot canh.
+        MeshData mesh;
+        const std::uint32_t v0 = addVertex(mesh, 0.0f, 0.0f, 0.0f,
+                                           glm::vec3(0, 0, 1),
+                                           glm::vec3(0.9f, 0.1f, 0.1f));
+        const std::uint32_t v1 = addVertex(mesh, 1.0f, 0.0f, 0.0f);
+        const std::uint32_t v2 = addVertex(mesh, 1.0f, 1.0f, 0.0f,
+                                           glm::vec3(0, 0, 1),
+                                           glm::vec3(0.1f, 0.9f, 0.1f));
+        const std::uint32_t v3 = addVertex(mesh, 0.0f, 0.0f, 0.0f,
+                                           glm::vec3(0, 1, 0),
+                                           glm::vec3(0.1f, 0.1f, 0.9f));
+        const std::uint32_t v4 = addVertex(mesh, 1.0f, 1.0f, 0.0f,
+                                           glm::vec3(1, 0, 0),
+                                           glm::vec3(0.9f, 0.9f, 0.1f));
+        const std::uint32_t v5 = addVertex(mesh, 0.0f, 1.0f, 0.0f);
+        mesh.indices = {v0, v1, v2, v3, v4, v5};
+        const auto debugEdges =
+            vlt::buildTriangleEdgeIndices(mesh.vertices, mesh.indices);
+        check(edgeCount(debugEdges) == 5,
+              "debug mode merges split vertices into one shared diagonal");
+        check(hasEdgeBetween(mesh, debugEdges, glm::vec3(0.0f, 0.0f, 0.0f),
+                             glm::vec3(1.0f, 1.0f, 0.0f)),
+              "split-vertex diagonal is present exactly once in debug output");
+    }
+
+    {
+        MeshData degenerate;
+        addVertex(degenerate, 0.0f, 0.0f, 0.0f);
+        addVertex(degenerate, 0.0f, 0.0f, 0.0f);
+        addVertex(degenerate, 1.0f, 0.0f, 0.0f);
+        degenerate.indices = {0, 1, 2};
+        const auto degenerateEdges = vlt::buildTriangleEdgeIndices(
+            degenerate.vertices, degenerate.indices);
+        check(degenerateEdges.empty(),
+              "debug mode skips zero-area triangles safely");
+
+        MeshData invalid;
+        addVertex(invalid, 0.0f, 0.0f, 0.0f);
+        addVertex(invalid, 1.0f, 0.0f, 0.0f);
+        addVertex(invalid, 1.0f, 1.0f, 0.0f);
+        invalid.indices = {0, 1, 99};
+        const auto invalidEdges = vlt::buildTriangleEdgeIndices(
+            invalid.vertices, invalid.indices);
+        check(invalidEdges.empty(),
+              "debug mode skips out-of-range triangle indices safely");
+
+        MeshData mixed = invalid;
+        mixed.indices = {0, 1, 2, 0, 1, 99};
+        const auto mixedEdges =
+            vlt::buildTriangleEdgeIndices(mixed.vertices, mixed.indices);
+        check(edgeCount(mixedEdges) == 3,
+              "debug mode keeps valid triangles next to an invalid one");
+    }
+
+    // 7. Anh xa mau theo node: on dinh, phan biet, nam trong [0,1].
     {
         const char* nodes[] = {
             "H01_Masonry", "H02_Deck",     "H03_Timber",    "H04_Rails",
